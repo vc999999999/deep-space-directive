@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#0b1419" />
+    <title>深空指令 · 舱外接线</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main id="game" data-phase="title">
+      <div id="view" aria-hidden="true">
+        <img id="still" src="assets/station.jpg" alt="" /><video
+          id="film"
+          playsinline
+          muted
+          preload="auto"
+        ></video>
+      </div>
+      <div class="shade"></div>
+      <header>
+        <div class="wordmark"><i></i><span>深空指令</span><small>DEEP SPACE DIRECTIVE</small></div>
+        <div class="instrument">
+          <span class="live-dot"></span><span id="channelStatus">舱外维修组</span
+          ><button id="sound" aria-label="开关声音" title="开关声音">◖))</button>
+        </div>
+      </header>
+      <section id="cover">
+        <div class="rule">EVA <b>/</b> 外勤作业 07</div>
+        <h1 id="title">舱外接线</h1>
+        <p id="premise">主馈电中断。你在船外接线，洛克和林岚在舱内等你的信号。</p>
+        <button id="start"><span>进入工位</span><span>↗</span></button
+        ><small id="onboard">在公共频道打字与船员协作，也可以开启语音。</small>
+      </section>
+      <section id="play" hidden>
+        <div id="telemetry">
+          <small>SUIT OXYGEN</small>
+          <div><b>O₂</b><span id="clock">01:30</span></div>
+          <div class="gauge"><i id="reserve"></i></div>
+        </div>
+        <div class="station-dock">
+          <section class="channel-panel" aria-label="公共频道">
+            <div id="radio" role="log" aria-label="频道消息" aria-live="polite"></div>
+            <form id="compose">
+              <div class="compose-head">
+                <label for="message">公共频道</label><small id="input-hint">Enter 开始输入</small>
+              </div>
+              <div class="compose-row">
+                <input
+                  id="message"
+                  autocomplete="off"
+                  maxlength="180"
+                  enterkeyhint="send"
+                  aria-label="公共频道消息"
+                  aria-describedby="input-hint"
+                  placeholder="给洛克和林岚发消息…"
+                />
+                <button type="submit" id="send" disabled>发送</button>
+              </div>
+            </form>
+          </section>
+          <footer>
+            <div id="task"><span id="stage">工前自检</span><strong id="objective">检查腕表</strong></div>
+            <button id="work"><kbd>E</kbd><span id="action">检查腕表</span></button>
+            <div class="aux">
+              <button type="button" id="talk" aria-pressed="false">开启麦克风</button>
+            </div>
+          </footer>
+          <small id="retreat"></small>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
