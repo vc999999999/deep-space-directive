@@ -105,3 +105,7 @@ python3 replay.py out/fixture.jsonl --run RUN_ID --html out/replay.html
 - `godot/scripts/`：Godot 权威世界、运行时、调度、场景、UI 和客户端适配。
 
 正式项目可把 Godot 世界作为权威引擎，只保留 Python 模型适配侧。日志含局部输入、玩家语音转写和全局调试状态，公开前应审查；示例无真实玩家信息或凭证。
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。
