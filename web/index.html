@@ -20,6 +20,10 @@
           muted
           preload="auto"
         ></video>
+        <div class="visor"></div>
+        <div class="grain"></div>
+        <div class="letterbox"></div>
+        <div id="reticle"><i></i><b></b><s></s><u></u></div>
       </div>
       <div class="shade"></div>
       <header>
@@ -32,22 +36,55 @@
       <section id="cover">
         <div class="rule">EVA <b>/</b> 外勤作业 07</div>
         <h1 id="title">舱外接线</h1>
-        <p id="premise">主馈电中断。你在船外接线，洛克和林岚在舱内等你的信号。</p>
+        <p id="premise">HXB-4 的一条支路出了故障。舱内看不到箱体，洛克和林岚在频道里等你的现场回报。</p>
         <button id="start"><span>进入工位</span><span>↗</span></button
         ><small id="onboard">在公共频道打字与船员协作，也可以开启语音。</small>
       </section>
       <section id="play" hidden>
+        <div id="inspection-map" hidden>
+          <button type="button" id="inspection-hotspot" aria-label="靠近查看 HXB-4 接线箱" aria-expanded="false" aria-controls="inspection-view">
+            <span>HXB-4 ↗</span><i aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="inspection-space">
+          <section id="inspection-view" aria-labelledby="inspection-title" hidden>
+            <div class="inspection-head">
+              <button type="button" id="inspection-back" hidden>← 总览</button>
+              <h2 id="inspection-title">HXB-4 接线箱</h2>
+              <button type="button" id="inspection-close" aria-label="结束查看，返回工位" title="返回工位">×</button>
+            </div>
+            <div class="inspection-optic">
+              <canvas id="inspection-image" width="828" height="528" aria-hidden="true"></canvas>
+              <div id="inspection-ports" role="group" aria-label="接线箱端口">
+                <button type="button" data-port="A" aria-label="检查 A 口"><span>A</span></button>
+                <button type="button" data-port="B" aria-label="检查 B 口"><span>B</span></button>
+                <button type="button" data-port="C" aria-label="检查 C 口"><span>C</span></button>
+              </div>
+              <div id="inspection-examine" role="group" aria-label="周边细查" hidden>
+                <button type="button" data-detail="foam"><span>垫胶</span></button>
+                <button type="button" data-detail="tether"><span>安全绳</span></button>
+                <button type="button" data-detail="tag"><span>值更牌</span></button>
+                <button type="button" data-detail="airlock"><span>气闸门</span></button>
+              </div>
+            </div>
+            <p id="inspection-evidence" role="status" aria-live="polite" aria-atomic="true"></p>
+          </section>
+        </div>
         <div id="telemetry">
           <small>SUIT OXYGEN</small>
-          <div><b>O₂</b><span id="clock">01:30</span></div>
+          <div><b>O₂</b><span id="clock">03:30</span></div>
           <div class="gauge"><i id="reserve"></i></div>
         </div>
         <div class="station-dock">
-          <section class="channel-panel" aria-label="公共频道">
+          <section id="channel" data-editing="false" aria-label="公共频道">
             <div id="radio" role="log" aria-label="频道消息" aria-live="polite"></div>
-            <form id="compose">
+            <button type="button" id="reply" aria-expanded="false" aria-controls="compose">
+              <kbd aria-hidden="true">↵</kbd> 回话
+            </button>
+            <form id="compose" hidden>
               <div class="compose-head">
-                <label for="message">公共频道</label><small id="input-hint">Enter 开始输入</small>
+                <label for="message">公共频道</label>
+                <small id="input-hint">Enter 发送 · Esc 收起</small>
               </div>
               <div class="compose-row">
                 <input
@@ -57,9 +94,10 @@
                   enterkeyhint="send"
                   aria-label="公共频道消息"
                   aria-describedby="input-hint"
-                  placeholder="给洛克和林岚发消息…"
+                  placeholder="给洛克和林岚回话…"
                 />
                 <button type="submit" id="send" disabled>发送</button>
+                <button type="button" id="close-compose" aria-label="收起输入框">收起</button>
               </div>
             </form>
           </section>

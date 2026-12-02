@@ -1,21 +1,81 @@
-"""Loopback-only speech and NPC inference for the fixed EVA station (Apple Silicon)."""
+"""On-device speech recognition and ModelGo crew decisions for the EVA station."""
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from io import BytesIO
-import wave
 import json
+import os
 from pathlib import Path
-import re
+from urllib.error import HTTPError
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+import wave
 
 ROOT = Path(__file__).resolve().parents[1] / "out" / "eva-models"
-CREW_MODEL = ROOT / "crew-qwen3"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+CREW_MODEL = "glm-5.3-flash"
+CREW_ENDPOINT = "https://api.modelgo.com/v1/chat/completions"
+CREW_TIMEOUT = 14
 PERSONAS = {
-    "power": "你是配电员洛克。做事干脆，能先隔离主路、准备备用电。开工前记得上班时备用路正常，但这只是旧读数。你看不到舱外。你喊林岚验电，她会自己量；她报负载跳变时，你负责卸载。上班时你替外面的电缆夹垫过一次胶，当时认为能撑到换班。有人提到一带载就掉时，这件事才值得说。",
-    "control": "你是控制员林岚。谨慎，盯连续性和负载仪表；不替别人确认锁扣。不知道队友没告诉你的事情。你负责外侧独立验电，零伏要亲自量过才能告诉外勤。你说话很轻，会等别人把话说完。你和洛克熟悉；他没去复核之前，你不会替他报数。",
+    "power": "你是配电员洛克，说话干脆，偶尔干巴巴地损熟人一句，遇到返工也会嘀咕。"
+             "你管隔离、备电和卸载，看不到舱外。上班时备用路正常，那是旧读数。",
+    "control": "你是控制员林岚，说话轻而稳，习惯等对方说完，盯连续性和负载仪表。"
+               "洛克是熟人，他拿旧读数当现状时，你会追问是哪次量的，也可能回他一句。"
+               "你负责独立验电、测负载，不替队友报数或确认锁扣。",
 }
-workers = {name: ThreadPoolExecutor(max_workers=1) for name in ("speech", "crew", "voice")}
+STATION_ACTIONS = {
+    "power": {"standby", "hold", "resume", "check", "ask_port", "isolate_A", "isolate_B", "isolate_C",
+              "route", "unload"},
+    "control": {"standby", "hold", "resume", "check", "ask_port", "verify", "test"},
+}
+COMMON_READINGS = {"上次记住的读数": str, "已答应等待": bool, "外勤口述": str}
+STATION_READINGS = {
+    "power": {**COMMON_READINGS, "主路": str, "插接检测触点": str, "测试支路": str, "备用支路": str,
+              "这次跳变让你想起": str, "上次操作开关": str},
+    "control": {**COMMON_READINGS, "外侧电压表": str, "已验零": bool, "控制台有备用电": bool,
+                "先导触点": str, "上次带载": str, "重新固定后曲线稳定": bool, "外侧故障总表": str},
+}
+SURVEY_INSTRUCTIONS = (
+    "HXB-4 开工前，只有外勤在面板前能看见故障端口和焦痕。外勤口述是你在频道里听到的原话。"
+    "留意他说的是猜测、亲眼辨认还是改口。改口时听清新报的端口。"
+    "有疑点就围绕疑点问一句，例如字母看清没、焦痕到底在哪个口。选 ask_port 时在 line 写出问题。"
+    "清楚的异常目击可以直接使用。正常的触点外观只是旁证。"
+    "若你知道扳了哪一路，又从本人工位或频道"
+    "得知保护跳闸、故障仍在，就能排除刚才的选择。你仍然看不出其余哪一路有故障。"
+)
+CREW_INSTRUCTIONS = (
+    "这是共用对讲频道。event 是当前事件，channel 是大家听到的话，observations 是本站仪表和记忆。"
+    "最新交接和仪表优先于旧对话。进入接线作业说明支路已经隔离，后续读数变化要看当时的工序。"
+    "操作完成时工位会用你的声音报出结果。"
+    "只根据这些信息和自己的经历行事，别捏造故障、测量结果、现场标记或已经完成的动作。"
+    "在 options 里选本站此刻的操作。可动手、复核或暂候，遵守已经答应的暂停。"
+    "另行决定此刻要不要开口。干活可以不说话，等候也可以接话。"
+    "event 里出现「频道安静了一阵」表示外勤一直没回话。若你在等他做的事，直接对他催一句或问进展，"
+    "说给外勤听，不要自言自语或跟同伴咬耳朵；不必每次都问，也可以继续干活。"
+    "插接、锁环、压夹都由外勤在舱外完成，你在舱内只能看仪表。"
+    "同伴也在频道里，有工作要交接、读数有矛盾、被问到或确实有话时再开口。"
+    "可顺着刚发生的事吐槽、回嘴或聊一句私事，不按时间插科打诨，不给每件事配解说。"
+    "像熟悉的同事说话，用'我这边'、'等会儿'这类日常说法。别复述选项里的术语，"
+    "不用'这拍'或'本站'，别把打算做的事说成已经做完。"
+    "只输出一个 JSON 对象，action 是 options 中的键，line 是不超过28字的一句口语中文。"
+    "沉默时 line 取空字符串。"
+)
+workers = {name: ThreadPoolExecutor(max_workers=1) for name in ("speech", "voice")}
 speech = None
-crew = None
+
+
+def modelgo_api_key():
+    name = "MODELGO_API_KEY"
+    if name in os.environ:
+        return os.environ[name].strip()
+    try:
+        lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == name:
+            return value.strip().strip('"').strip("'").strip()
+    return ""
 
 
 def transcribe(raw):
@@ -41,37 +101,78 @@ def transcribe(raw):
     return {"text": "".join(s.text for s in segments).strip()}
 
 
-def load_crew():
-    global crew
-    from mlx_lm import load
-    if crew is None:
-        crew = load(str(CREW_MODEL))
-    return crew
+def crew_turn(data):
+    """Validate a station turn and select the context that goes to the provider."""
+    if not isinstance(data, dict):
+        raise ValueError("expected a crew turn")
+    role, event = data.get("role"), data.get("event")
+    if not isinstance(role, str) or role not in PERSONAS or not isinstance(event, str) or not 0 < len(event) <= 400:
+        raise ValueError("invalid station or event")
+    options = data.get("options")
+    if (not isinstance(options, dict) or "standby" not in options
+            or not options.keys() <= STATION_ACTIONS[role]
+            or not all(isinstance(v, str) and 0 < len(v) <= 120 for v in options.values())):
+        raise ValueError("invalid station options")
+    readings = data.get("observations")
+    allowed = STATION_READINGS[role]
+    if (not isinstance(readings, dict) or not readings.keys() <= allowed.keys()
+            or not all(isinstance(value, allowed[key]) and (not isinstance(value, str) or len(value) <= 180)
+                       for key, value in readings.items())):
+        raise ValueError("invalid station observations")
+    channel = data.get("channel")
+    if not isinstance(channel, list):
+        raise ValueError("invalid radio log")
+    recent = []
+    for entry in channel[-8:]:
+        if (not isinstance(entry, dict) or entry.get("speaker") not in ("你", "洛克", "林岚", "舱外服")
+                or not isinstance(entry.get("text"), str)):
+            raise ValueError("invalid radio line")
+        recent.append({"speaker": entry["speaker"], "text": entry["text"][:320]})
+    return role, {"event": event, "observations": readings, "options": options, "channel": recent}
 
 
-def decide(data):
-    from mlx_lm import generate
-    model, tokenizer = load_crew()
-    persona = PERSONAS[data["role"]]
-    prompt = (persona + "你处于共用对讲频道。根据自己的仪表、最近频道消息和可执行操作做决定。"
-              "event 写同伴频道时，是同事正在和你共事，直接跟说话的同事交接。别代替玩家发言。需要自己动手时先做，已由工位自动汇报的读数不必再重复。如果有本职工作且没叫你暂停，直接选择执行。别人被点名可以不回话。无话时line必须为空，不能说“监听”。"
-              "若有明确请求先等等，可选择 standby。说话时简短自然，仅使用中文。"
-              "line是此刻会脱口而出的一句话。不要念操作名或照抄选项、重复频道里已经说过的话。别人只问同伴就默默做事。对方问私事也可以自然回答。作业已交给你时继续手头工作。正在计划的工作不可谎称已完成。只输出一个JSON对象，action取options的键，"
-              'line是最多28字的台词或空字符串。例如 {"action":"standby","line":""}。')
-    context = {k: data[k] for k in ("observations", "channel", "options", "event")}
-    messages = [{"role": "system", "content": prompt},
-                {"role": "user", "content": json.dumps(context, ensure_ascii=False)}]
-    tokens = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)
-    result = generate(model, tokenizer, prompt=tokens, max_tokens=90, verbose=False)
-    match = re.search(r'\{[^{}]*\}', result)
-    proposal = json.loads(match.group()) if match else {}
-    action = proposal.get("action")
-    if action not in data["options"] or not isinstance(proposal.get("line"), str):
+class NoCrewRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def decide(role, context, api_key):
+    survey = SURVEY_INSTRUCTIONS if "外勤口述" in context["observations"] else ""
+    payload = {
+        "model": CREW_MODEL,
+        "messages": [{"role": "system", "content": PERSONAS[role] + survey + CREW_INSTRUCTIONS},
+                     {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
+        "response_format": {"type": "json_object"},
+        "reasoning_effort": "none",
+        "max_tokens": 220,
+    }
+    request = Request(CREW_ENDPOINT, data=json.dumps(payload, ensure_ascii=False).encode(),
+                      headers={"Content-Type": "application/json", "Authorization": "Bearer " + api_key})
+    try:
+        with build_opener(NoCrewRedirects()).open(request, timeout=CREW_TIMEOUT) as response:
+            raw = response.read(32_769)
+    except HTTPError as error:
+        error.close()
+        print("ModelGo HTTP", error.code, flush=True)
+        raise RuntimeError("crew provider unavailable") from None
+    except (OSError, HTTPException) as error:
+        print("ModelGo connection:", type(error).__name__, flush=True)
+        raise RuntimeError("crew provider unavailable") from None
+    if len(raw) > 32_768:
+        raise ValueError("oversized crew response")
+    choice = json.loads(raw)["choices"][0]
+    proposal = json.loads(choice["message"]["content"])
+    if not isinstance(proposal, dict) or choice.get("finish_reason") != "stop":
+        raise ValueError("incomplete crew response")
+    action, line = proposal.get("action"), proposal.get("line")
+    if not isinstance(action, str) or action not in context["options"] or not isinstance(line, str):
         raise ValueError("invalid crew proposal")
-    line = proposal["line"][:48].strip()
-    normalized = line.rstrip("。！")
-    if normalized in data["options"].values() or any(
-        normalized == str(entry.get("text", "")).rstrip("。！") for entry in data["channel"]
+    line = line.strip()
+    if len(line) > 64 or not line.isprintable():
+        line = ""
+    normalized = line.rstrip("。！？，!?")
+    if normalized in context["options"].values() or any(
+        normalized == entry["text"].rstrip("。！？，!?") for entry in context["channel"]
     ):
         line = ""
     return {"action": action, "line": line}

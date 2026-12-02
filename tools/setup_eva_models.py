@@ -1,4 +1,4 @@
-"""Install the on-device EVA models in the project's ignored output directory."""
+"""Install the on-device EVA speech models in the project's ignored output directory."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
@@ -7,8 +7,7 @@ import subprocess
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1] / "out" / "eva-models"
-MODELS = {"crew-qwen3": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
-          "kokoro": "mlx-community/Kokoro-82M-bf16",
+MODELS = {"kokoro": "mlx-community/Kokoro-82M-bf16",
           "speech": "Systran/faster-whisper-base"}
 
 
@@ -54,7 +53,7 @@ def main():
                          target / name, entry["Size"], entry["Sha256"]))
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(fetch, jobs))
-    print("EVA speech recognition, voices and crew models ready.")
+    print("EVA speech recognition and voices ready.")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,21 @@
 const names = { power: "洛克", control: "林岚", player: "你", suit: "舱外服" };
+
+export async function withDeadline(controller, ms, request) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException("服务响应超时", "TimeoutError");
+      controller.abort(error);
+      reject(error);
+    }, ms);
+  });
+  try {
+    return await Promise.race([request(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function post(path, data, signal) {
   const r = await fetch(path, {
     method: "POST",
@@ -46,9 +63,14 @@ export class Radio {
     this.pack = fetch("assets/voices/lines.json")
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({}));
-    this.health = fetch("/health")
-      .then((r) => r.json())
-      .catch(() => ({}));
+    this.refreshHealth();
+  }
+  refreshHealth() {
+    const probe = new AbortController();
+    this.health = withDeadline(probe, 2500, async () => {
+      const response = await fetch("/health", { signal: probe.signal });
+      return response.ok ? response.json() : {};
+    }).catch(() => ({}));
   }
   async startMic() {
     await this.stopMic();
@@ -135,11 +157,20 @@ export class Radio {
   }
   clearAudio() {
     this.epoch++;
+    this.synthesis?.abort();
+    this.synthesis = null;
     this.voicing?.pause();
     this.finishVoice?.();
+    this.finishVoice = null;
     this.voicing = null;
     window.speechSynthesis?.cancel();
+    this.sound?.setStatic?.(false);
     this.queue = Promise.resolve();
+  }
+  handoff(role, text) {
+    if (!text?.trim()) return;
+    this.clearAudio();
+    this.line(role, text, true);
   }
   line(role, text, reply = false) {
     if (!text?.trim()) return;
@@ -169,17 +200,24 @@ export class Radio {
         let url;
         if (recorded) {
           url = "assets/voices/" + recorded;
-        } else if ((await this.health).tts) {
+        } else if ((await this.health).tts && this.epoch === epoch) {
+          const controller = new AbortController();
+          this.synthesis = controller;
           try {
-            const res = await fetch("/speak", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ role, text }),
-              signal: AbortSignal.timeout(16000),
+            const audio = await withDeadline(controller, 16000, async () => {
+              const res = await fetch("/speak", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ role, text }),
+                signal: controller.signal,
+              });
+              return res.ok ? res.blob() : null;
             });
-            if (res.ok) url = URL.createObjectURL(await res.blob());
+            if (audio && this.epoch === epoch) url = URL.createObjectURL(audio);
           } catch {
             /* The caption and the native speech fallback remain available. */
+          } finally {
+            if (this.synthesis === controller) this.synthesis = null;
           }
         }
         if (url) {
@@ -189,16 +227,20 @@ export class Radio {
             this.voicing = voice;
             voice.volume = 0.84;
             row.classList.add("transmitting");
+            this.sound?.radioChain?.(voice);
+            this.sound?.key?.(true);
+            this.sound?.setStatic?.(true);
             await new Promise((done) => {
               this.finishVoice = done;
               voice.onended = done;
               voice.onerror = done;
               voice.play().catch(done);
             });
+            this.sound?.setStatic?.(false);
           } finally {
             row.classList.remove("transmitting");
             if (!recorded) URL.revokeObjectURL(url);
-            if (this.epoch === epoch) this.finishVoice = null;
+            if (this.epoch === epoch) this.voicing = this.finishVoice = null;
           }
           return;
         }
@@ -207,11 +249,16 @@ export class Radio {
         utter.lang = "zh-CN";
         utter.rate = 1.12;
         utter.pitch = role === "power" ? 0.88 : 1.07;
+        this.sound?.key?.(true);
+        this.sound?.setStatic?.(true);
         await new Promise((done) => {
+          this.finishVoice = done;
           utter.onend = done;
           utter.onerror = done;
           window.speechSynthesis.speak(utter);
         });
+        this.sound?.setStatic?.(false);
+        if (this.epoch === epoch) this.finishVoice = null;
       })
       .catch(() => {});
   }
