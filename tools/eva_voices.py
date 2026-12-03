@@ -32,7 +32,9 @@ def _minimax_mp3(role, text):
                       headers={"Content-Type": "application/json",
                                "Authorization": "Bearer " + modelgo_api_key()})
     with build_opener(NoCrewRedirects()).open(request, timeout=14) as response:
-        data = response.read(2_000_000)
+        data = response.read(2_000_001)
+    if len(data) > 2_000_000:
+        raise ValueError("speech provider response oversized")
     if len(data) < 200 or not data.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
         raise ValueError("speech provider returned no audio")
     return data

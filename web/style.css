@@ -113,6 +113,57 @@ button:disabled {
 #film.on ~ .letterbox {
   opacity: 1;
 }
+/* 回波按压：静帧上平移指腹贴片，避免生成视频里手指拉伸的形变。 */
+#echo-press {
+  object-fit: unset;
+  width: max(100cqw, 177.7778cqh);
+  height: max(100cqh, 56.25cqw);
+  left: var(--work-camera-x);
+  top: 50%;
+  transform: translate(calc(-1 * var(--work-camera-x)), -50%);
+  display: none;
+}
+#echo-press.on {
+  display: block;
+}
+#echo-press img {
+  position: absolute;
+  left: 40.625%;
+  top: 41.6667%;
+  width: 59.375%;
+  height: 58.3333%;
+  transform: translate(1.2%, 2.1%);
+}
+#echo-press.on img {
+  animation: echo-press-move 1s cubic-bezier(0.3, 0.7, 0.4, 1) forwards;
+}
+#echo-press i {
+  position: absolute;
+  left: 50.3%;
+  top: 59.6%;
+  width: 5.4%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(0.4);
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffdda6f0 0%, #ff9a3e80 42%, transparent 72%);
+  opacity: 0;
+}
+#echo-press.on i {
+  animation: echo-press-glow 1s ease-out forwards;
+}
+@keyframes echo-press-move {
+  0% { transform: translate(1.2%, 2.1%); }
+  30% { transform: translate(0, 0); }
+  56% { transform: translate(-0.5%, -0.8%) scale(0.985); }
+  74% { transform: translate(0, 0); }
+  100% { transform: translate(7%, 12%); opacity: 0; }
+}
+@keyframes echo-press-glow {
+  0%, 26% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+  36% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  62% { opacity: 0.85; transform: translate(-50%, -50%) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.3); }
+}
 @keyframes contact-recoil {
   0%, 100% { transform: none; }
   33% { transform: scale(1.008) rotate(-0.2deg); }

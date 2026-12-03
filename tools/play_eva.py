@@ -117,7 +117,9 @@ class Web(SimpleHTTPRequestHandler):
                 return self.body(200, result)
             if self.path == "/speak" and TTS:
                 data = json.loads(raw)
-                text = data["text"]
+                if not isinstance(data, dict):
+                    return self.body(400, {})
+                text = data.get("text")
                 if data.get("role") not in VOICES or not isinstance(text, str) or not 0 < len(text) <= 120:
                     return self.body(400, {})
                 audio, mime = workers["voice"].submit(voice, data["role"], text).result()

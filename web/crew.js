@@ -665,7 +665,7 @@ export class Crew {
       this.portAsked = false;
       if (result.matched) {
         s.reading = port + " 路已隔离，配电侧零伏";
-        this.handoff("power", port + " 路断开了，林岚，你量一下。");
+        this.handoff("power", "林岚，" + port + " 路断开了，你量一下。");
         this.wake("control", "外侧独立电表的带电指示刚熄灭，等你亲自验零。");
       } else {
         s.reading = port + " 路保护跳闸，开关弹回";

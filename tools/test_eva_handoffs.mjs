@@ -323,7 +323,7 @@ test("a promised reading and the clearance arrive together after the instrument 
   assert.deepEqual(receipts, []);
   await advance(1000);
   assert.ok(calls.some(({ text }) => text.includes("等会儿报数")));
-  assert.deepEqual(receipts, [{ role: "power", text: "B 路断开了，林岚，你量一下。", isolated: true, verified: false }]);
+  assert.deepEqual(receipts, [{ role: "power", text: "林岚，B 路断开了，你量一下。", isolated: true, verified: false }]);
   await advance(900);
   assert.equal(game.zeroVerified, true);
   assert.equal(receipts.length, 2);

@@ -122,6 +122,26 @@ class Mission {
     v.onended = v.onerror = v.onplaying = null;
     v.pause();
     v.classList.remove("on");
+    $("echo-press").classList.remove("on");
+  }
+  pressEcho() {
+    const ticket = ++this.seq;
+    this.stopFilm?.();
+    this.stopFilm = null;
+    const overlay = $("echo-press");
+    overlay.classList.remove("on");
+    void overlay.offsetWidth;
+    overlay.classList.add("on");
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        overlay.classList.remove("on");
+        this.stopFilm = null;
+        resolve(ticket === this.seq);
+      };
+      const timer = setTimeout(done, 1000);
+      this.stopFilm = done;
+    });
   }
   cue(which) {
     if (this.radio.muted) return;
@@ -143,6 +163,7 @@ class Mission {
   }
   enter() {
     if (this.phase !== "title" && this.phase !== "end") return;
+    this.crew?.stop();
     if (this.phase === "end") this.radio.refreshHealth();
     this.radio.clearAudio();
     this.radio.log = [];
@@ -264,6 +285,7 @@ class Mission {
       this.render();
       return;
     }
+    if (film === "echo-send" && !(await this.pressEcho())) return;
     if (!(await this.film(film, still))) return;
     this.contact(film);
     if (film === "lock") {

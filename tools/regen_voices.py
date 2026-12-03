@@ -9,7 +9,9 @@ OUT = Path(__file__).resolve().parents[1] / "web" / "assets" / "voices"
 # Canonical fixed lines: filename stem -> (role, text). Keep stems stable for cacheability.
 LINES = {
     "power-ack": ("power", "明白。"),
-    "isolate": ("power", "林岚，主闸拉下来了。外侧你量一下。"),
+    "isolate-a": ("power", "林岚，A 路断开了，你量一下。"),
+    "isolate-b": ("power", "林岚，B 路断开了，你量一下。"),
+    "isolate-c": ("power", "林岚，C 路断开了，你量一下。"),
     "route": ("power", "锁环放开了，你拧吧。林岚，备用在你手上。"),
     "unload": ("power", "测试负载卸下来了。林岚，再量一次。"),
     "preflight": ("power", "刚看过，备用支路有电，尚未接入。"),
