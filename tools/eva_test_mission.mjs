@@ -11,8 +11,10 @@ export function mission(t, decide = silent, target) {
   const game = {
     phase: target ? "survey" : "eva",
     isolated: !target,
+    margin: 3,
     panel: {
       lastTrip: null,
+      manualBatch: "Ⅳ",
       get damagedPort() { throw Error("Private exterior observation"); },
       get inspected() { throw Error("Private player inspection"); },
     },

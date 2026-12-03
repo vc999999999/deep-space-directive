@@ -7,7 +7,7 @@ const sockets = {
   C: { x: 1005, y: 778, rx: 145, ry: 136, wear: "护圈的亮边连续，周围的漆面颜色均匀。" },
 };
 
-function drawScorch(ctx, socket) {
+function drawScorch(ctx, socket, scar = false) {
   ctx.save();
   ctx.translate(socket.x, socket.y);
   ctx.scale(socket.rx, socket.ry);
@@ -25,6 +25,13 @@ function drawScorch(ctx, socket) {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   };
+  if (scar) {
+    // An old rework scar: discoloration stays inside the rim, no soot tail.
+    smudge(0, 0.1, 0.95, 0.8, "#3a2f26", "#6b5a4a99");
+    smudge(-0.2, -0.25, 0.5, 0.45, "#332a22", "#5d4f4266");
+    ctx.restore();
+    return;
+  }
   smudge(0.20, 0.83, 0.88, 0.59, "#281b14", "#7e614bba");
   smudge(0.41, 1.09, 0.55, 0.56, "#251e1a", "#705a4877");
   smudge(0.19, 1.33, 0.23, 0.46, "#544237b5", "#61524755");
@@ -49,9 +56,14 @@ function drawScorch(ctx, socket) {
 }
 
 export class InspectionView {
-  constructor(onInspect, onLook) {
+  constructor(onInspect, onLook, hooks = {}) {
     this.onInspect = onInspect;
     this.onLook = onLook;
+    this.onMark = hooks.mark || null;
+    this.onLeanStart = hooks.leanStart || (() => true);
+    this.onLeanEnd = hooks.leanEnd || (() => {});
+    this.leanCost = hooks.leanCost ?? 6;
+    this.leaning = false;
     this.target = null;
     this.map = document.getElementById("inspection-map");
     this.hotspot = document.getElementById("inspection-hotspot");
@@ -62,11 +74,13 @@ export class InspectionView {
     this.ports = document.getElementById("inspection-ports");
     this.closeButton = document.getElementById("inspection-close");
     this.back = document.getElementById("inspection-back");
+    this.leanButton = document.getElementById("inspection-lean");
     this.title = document.getElementById("inspection-title");
     this.evidence = document.getElementById("inspection-evidence");
     this.hotspot.addEventListener("click", () => this.open());
     this.closeButton.addEventListener("click", () => this.close());
     this.back.addEventListener("click", () => this.showOverview(this.port));
+    this.leanButton.addEventListener("click", () => this.toggleLean());
     const positionOnPanel = (element, point) => {
       element.style.left = (100 * (point.x - overview.x)) / overview.width + "%";
       element.style.top = (100 * (point.y - overview.y)) / overview.height + "%";
@@ -106,6 +120,7 @@ export class InspectionView {
   }
 
   preparePanel(panel) {
+    this.faultPanel = panel;
     this.faultPort = Object.keys(sockets).find((port) => panel.inspect(port));
     this.paintPanel();
   }
@@ -123,6 +138,7 @@ export class InspectionView {
     for (const [port, socket] of Object.entries(sockets))
       ctx.fillText(port, socket.x - socket.rx - 17, socket.y);
     drawScorch(ctx, sockets[this.faultPort]);
+    if (this.faultPanel?.decoy) drawScorch(ctx, sockets[this.faultPanel.decoy], true);
     this.draw();
   }
 
@@ -145,6 +161,28 @@ export class InspectionView {
     }
   }
 
+  toggleLean() {
+    if (!this.isOpen || this.target !== "survey") return;
+    if (this.leaning) return this.endLean();
+    if (!this.onLeanStart()) return;
+    this.leaning = true;
+    this.leanButton.textContent = "退回远观";
+    this.onLook?.();
+    if (this.port) this.inspect(this.port);
+    else this.showOverview(this.port);
+  }
+
+  endLean() {
+    if (!this.leaning) return;
+    this.leaning = false;
+    this.leanButton.textContent = "贴近护圈 −" + this.leanCost + "s";
+    this.onLeanEnd();
+    if (this.isOpen && this.target === "survey") {
+      if (this.port) this.inspect(this.port);
+      else this.showOverview(this.port);
+    }
+  }
+
   open() {
     if (!this.target || this.isOpen) return;
     this.onLook();
@@ -157,6 +195,7 @@ export class InspectionView {
 
   close() {
     if (!this.isOpen) return;
+    this.endLean();
     const returnFocus = this.target && this.panel.contains(document.activeElement);
     this.panel.hidden = true;
     this.map.hidden = !this.target;
@@ -173,18 +212,23 @@ export class InspectionView {
     this.ports.hidden = true;
     this.back.hidden = true;
     this.detailImage.hidden = false;
+    this.leanButton.hidden = true;
     this.closeButton.focus({ preventScroll: true });
   }
 
   showOverview(focusPort) {
     this.port = null;
     this.title.textContent = "HXB-4 接线箱";
-    this.evidence.textContent = "侧面三个圆口从上到下是 A、B、C。橙色接头接白色正面下方的备用入口。";
+    this.evidence.textContent = this.leaning
+      ? "贴近了。逐个点开圆口，能看清护圈钢印和烟垢走向。"
+      : "侧面三个圆口从上到下是 A、B、C。橙色接头接白色正面下方的备用入口。";
     this.ports.hidden = false;
     this.back.hidden = true;
     this.detailImage.hidden = true;
+    this.leanButton.hidden = false;
     this.draw();
-    this.ports.querySelector('[data-port="' + focusPort + '"]').focus({ preventScroll: true });
+    (this.ports.querySelector('[data-port="' + focusPort + '"]') ||
+      this.ports.querySelector("button")).focus({ preventScroll: true });
   }
 
   inspect(port) {
@@ -195,9 +239,19 @@ export class InspectionView {
     this.title.textContent = "HXB-4 / " + port + " 口";
     this.ports.hidden = true;
     this.back.hidden = false;
-    this.evidence.textContent = port + " 口 · " + (burned
-      ? "金属环右下缘发黑，焦痕一直拖到环外的漆面。"
-      : sockets[port].wear);
+    this.leanButton.hidden = false;
+    let text;
+    if (this.leaning && this.onMark) {
+      const mark = this.onMark(port);
+      text = mark.text + " 钢印 " + mark.stamp.batch + "-" + mark.stamp.serial + "。";
+    } else if (this.onMark) {
+      const kind = this.onMark(port).kind;
+      text = kind === "clean" ? sockets[port].wear
+        : "护圈有一片变色，远看分不清是新焦痕还是旧痕，钢印也看不清。";
+    } else {
+      text = burned ? "金属环右下缘发黑，焦痕一直拖到环外的漆面。" : sockets[port].wear;
+    }
+    this.evidence.textContent = port + " 口 · " + text;
     this.draw();
     this.back.focus({ preventScroll: true });
   }

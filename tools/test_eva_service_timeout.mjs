@@ -9,6 +9,7 @@ async function finishShift(run, turnBudget) {
   const { crew, game, say, advance } = run;
   crew.startSurvey();
   say("我看清楚了，是 B 口。");
+  say("烟垢拖到环外。");
   await advance(2 * turnBudget);
   assert.equal(game.zeroVerified, true);
   game.seated = true;
