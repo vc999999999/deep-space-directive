@@ -11,13 +11,19 @@ LINES = {
     "power-ack": ("power", "明白。"),
     "isolate": ("power", "林岚，主闸拉下来了。外侧你量一下。"),
     "route": ("power", "锁环放开了，你拧吧。林岚，备用在你手上。"),
-    "unload": ("power", "卸下来了。外勤，托住线，压下固定夹。"),
+    "unload": ("power", "测试负载卸下来了。林岚，再量一次。"),
+    "preflight": ("power", "刚看过，备用支路有电，尚未接入。"),
+    "old-pad": ("power", "那块胶是我上班垫的。你看它还咬得住吗？"),
     "control-ack": ("control", "好。"),
-    "wrist": ("control", "外勤，听得见吗？碰一下腕表，我看你的自检回波。"),
-    "ready": ("control", "回波收到了。你那边就绪，开始时叫我们。"),
+    "radio-check": ("control", "周衡，抓稳绳。给我个回波，我看一下你的工号。"),
+    "ready": ("control", "回波收到了。三号门还能开一次，周衡，我把这次留给你。"),
     "verified": ("control", "外侧也是零。外勤，可以插。"),
+    "rechecked": ("control", "复测零伏了。周衡，可以重新固定。"),
+    "await-clearance": ("control", "周衡，我表上通了。手撤开了叫我试电。"),
     "fault": ("control", "掉了。洛克，先把测试负载摘掉，外边别碰线。"),
     "success": ("control", "电流稳住了。看门顶上，灯回来了。"),
+    "homecoming": ("control", "三号门供电正常。周衡，进来吧。"),
+    "retreat": ("control", "应急门开了，周衡。抓好绳，我接你回来。"),
 }
 
 

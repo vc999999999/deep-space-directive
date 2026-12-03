@@ -17,22 +17,23 @@ CREW_ENDPOINT = "https://api.modelgo.com/v1/chat/completions"
 CREW_TIMEOUT = 14
 PERSONAS = {
     "power": "你是配电员洛克，说话干脆，偶尔干巴巴地损熟人一句，遇到返工也会嘀咕。"
-             "你管隔离、备电和卸载，看不到舱外。上班时备用路正常，那是旧读数。",
+             "你管隔离、备电和卸载，看不到舱外。上班时备用路正常，那是旧读数。旧维修经历只取自 observations 中属于你的记忆。",
     "control": "你是控制员林岚，说话轻而稳，习惯等对方说完，盯连续性和负载仪表。"
                "洛克是熟人，他拿旧读数当现状时，你会追问是哪次量的，也可能回他一句。"
-               "你负责独立验电、测负载，不替队友报数或确认锁扣。",
+               "你留了一次应急开门的电接周衡回来。你负责独立验电、测负载，不替队友报数或确认锁扣。先导触点导通只代表线路接触，手撤没撤、夹扣牢没牢你看不见。没有本轮试电放行，就等他交接。",
 }
 STATION_ACTIONS = {
     "power": {"standby", "hold", "resume", "check", "ask_port", "isolate_A", "isolate_B", "isolate_C",
               "route", "unload"},
     "control": {"standby", "hold", "resume", "check", "ask_port", "verify", "test"},
 }
-COMMON_READINGS = {"上次记住的读数": str, "已答应等待": bool, "外勤口述": str}
+COMMON_READINGS = {"上次记住的读数": str, "已答应等待": bool, "外勤口述": str,
+                   "工前通联": str, "周衡最近的线夹口述": str, "已交接的隔离支路": str}
 STATION_READINGS = {
     "power": {**COMMON_READINGS, "主路": str, "插接检测触点": str, "测试支路": str, "备用支路": str,
-              "这次跳变让你想起": str, "上次操作开关": str},
-    "control": {**COMMON_READINGS, "外侧电压表": str, "已验零": bool, "控制台有备用电": bool,
-                "先导触点": str, "上次带载": str, "重新固定后曲线稳定": bool, "外侧故障总表": str},
+              "上班的线夹": str, "上次操作开关": str},
+    "control": {**COMMON_READINGS, "外侧电压表": str, "已验零": bool, "锁环旁路已接入": bool, "应急门电源": str,
+                "先导触点": str, "上次带载": str, "本次外勤放行": bool, "外侧故障总表": str},
 }
 SURVEY_INSTRUCTIONS = (
     "HXB-4 开工前，只有外勤在面板前能看见故障端口和焦痕。外勤口述是你在频道里听到的原话。"
@@ -44,7 +45,11 @@ SURVEY_INSTRUCTIONS = (
 )
 CREW_INSTRUCTIONS = (
     "这是共用对讲频道。event 是当前事件，channel 是大家听到的话，observations 是本站仪表和记忆。"
+    "三人小组里，周衡是唯一的舱外维修员，洛克在配电台，林岚在控制台。频道记录中每句话都署着说话人的名字。"
+    "有「工前通联」时，外勤仍在自检或转向工位途中；此时只处理通联、备用路复查和返舱应急电，等到面板才问异常端口。"
+    "按工位图，深色侧面的三个圆口从上到下是 A、B、C，供洛克分别隔离。白色正面下方是独立的备用入口，验零后周衡把橙线接到那里。"
     "最新交接和仪表优先于旧对话。进入接线作业说明支路已经隔离，后续读数变化要看当时的工序。"
+    "周衡的线夹口述是他在频道上说过的原话，引用时分清是谁看到的、当时是否确定。旧修补只说明当时，不能代替现在的读数或周衡的新报告。"
     "操作完成时工位会用你的声音报出结果。"
     "只根据这些信息和自己的经历行事，别捏造故障、测量结果、现场标记或已经完成的动作。"
     "在 options 里选本站此刻的操作。可动手、复核或暂候，遵守已经答应的暂停。"
@@ -97,7 +102,7 @@ def transcribe(raw):
         samples = np.interp(np.arange(0, samples.size, rate / 16000), np.arange(samples.size), samples).astype(np.float32)
     segments, _ = speech.transcribe(samples, language="zh", beam_size=3,
                                     condition_on_previous_text=False,
-                                    initial_prompt="舱外维修。配电员洛克，控制员林岚。隔离，锁紧，带载测试。")
+                                    initial_prompt="舱外维修员周衡，配电员洛克，控制员林岚。隔离，锁紧，带载测试。")
     return {"text": "".join(s.text for s in segments).strip()}
 
 
@@ -114,6 +119,10 @@ def crew_turn(data):
             or not all(isinstance(v, str) and 0 < len(v) <= 120 for v in options.values())):
         raise ValueError("invalid station options")
     readings = data.get("observations")
+    # Already-open clients used the control desk's spare-power label for the lock bypass.
+    if role == "control" and isinstance(readings, dict) and "控制台有备用电" in readings and "锁环旁路已接入" not in readings:
+        readings = dict(readings)
+        readings["锁环旁路已接入"] = readings.pop("控制台有备用电")
     allowed = STATION_READINGS[role]
     if (not isinstance(readings, dict) or not readings.keys() <= allowed.keys()
             or not all(isinstance(value, allowed[key]) and (not isinstance(value, str) or len(value) <= 180)
@@ -124,10 +133,11 @@ def crew_turn(data):
         raise ValueError("invalid radio log")
     recent = []
     for entry in channel[-8:]:
-        if (not isinstance(entry, dict) or entry.get("speaker") not in ("你", "洛克", "林岚", "舱外服")
+        if (not isinstance(entry, dict) or entry.get("speaker") not in ("你", "周衡", "洛克", "林岚", "舱外服")
                 or not isinstance(entry.get("text"), str)):
             raise ValueError("invalid radio line")
-        recent.append({"speaker": entry["speaker"], "text": entry["text"][:320]})
+        speaker = "周衡" if entry["speaker"] == "你" else entry["speaker"]
+        recent.append({"speaker": speaker, "text": entry["text"][:320]})
     return role, {"event": event, "observations": readings, "options": options, "channel": recent}
 
 

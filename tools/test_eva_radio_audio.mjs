@@ -5,7 +5,7 @@ import { Radio } from "../web/radio.js";
 
 const pack = JSON.parse(readFileSync(new URL("../web/assets/voices/lines.json", import.meta.url)));
 const fault = "掉了。洛克，先把测试负载摘掉，外边别碰线。";
-const release = "卸下来了。外勤，托住线，压下固定夹。";
+const release = "测试负载卸下来了。林岚，再量一次。";
 const next = () => new Promise((resolve) => setImmediate(resolve));
 
 function element() {
@@ -59,6 +59,13 @@ function channel(t, synthesize) {
   });
   return { radio, feed, played, speech, requests, crewLines };
 }
+
+test("the player's caption identifies the local player and the crew hears their name", (t) => {
+  const { radio, feed } = channel(t);
+  radio.line("player", "我到接线箱了。");
+  assert.equal(feed.children.at(-1).children[0].textContent, "周衡（你）");
+  assert.equal(radio.log.at(-1).speaker, "周衡");
+});
 
 test("a release cuts off the playing prohibition and skips all queued stale audio", async (t) => {
   const { radio, played, feed, crewLines, requests } = channel(t);
@@ -133,4 +140,56 @@ test("ordinary lines stay in order and muted handoffs still reach captions and h
   assert.deepEqual(radio.log.at(-1), { speaker: "洛克", text: release });
   assert.equal(feed.children.at(-1).children.at(-1).textContent, release);
   assert.deepEqual(crewLines.at(-1), ["power", release, true]);
+});
+
+test("crew playback filters its own microphone echo without swallowing the next player's handoff", async (t) => {
+  const { radio, played } = channel(t);
+  const heard = [];
+  radio.onText = (line) => heard.push(line);
+  radio.health = Promise.resolve({ speech: true });
+  const node = { connect() { return this; }, disconnect() {} };
+  navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [] }) };
+  globalThis.AudioContext = class {
+    audioWorklet = { addModule: async () => {} };
+    createMediaStreamSource() { return node; }
+    createGain() { return { ...node, gain: {} }; }
+    resume() {}
+    close() {}
+  };
+  globalThis.AudioWorkletNode = class {
+    port = {};
+    connect() { return node; }
+    disconnect() {}
+  };
+  t.after(() => {
+    delete navigator.mediaDevices;
+    delete globalThis.AudioContext;
+    delete globalThis.AudioWorkletNode;
+  });
+  await radio.startMic();
+  let text;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "/speech");
+    return { ok: true, json: async () => ({ text }) };
+  });
+  async function capture(words) {
+    text = words;
+    const { port } = radio.tap;
+    port.onmessage({ data: { talking: true } });
+    port.onmessage({ data: { pcm: new Int16Array(16000), rate: 16000, quietFrames: 0 } });
+    await next();
+  }
+
+  radio.line("control", fault);
+  await next();
+  played[0].onplaying();
+  await capture(fault);
+  await capture("先把测试负载摘掉，外边别碰线。");
+  await capture("洛克，等我一下。");
+  assert.deepEqual(heard, ["洛克，等我一下。"]);
+  played[0].onended();
+  await radio.queue;
+  await capture(fault);
+  assert.deepEqual(heard, ["洛克，等我一下。", fault]);
+  await radio.stopMic();
 });

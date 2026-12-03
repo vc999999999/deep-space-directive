@@ -37,7 +37,7 @@ class Intercom extends AudioWorkletProcessor {
         let pos = 0;
         for (const segment of this.take)
           for (const v of segment) pcm[pos++] = Math.round(Math.max(-1, Math.min(1, v)) * 32767);
-        this.port.postMessage({ pcm, rate: sampleRate }, [pcm.buffer]);
+        this.port.postMessage({ pcm, rate: sampleRate, quietFrames: this.quiet }, [pcm.buffer]);
       }
       this.port.postMessage({ talking: false });
       this.take = [];

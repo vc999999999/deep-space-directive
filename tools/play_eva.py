@@ -29,7 +29,7 @@ class Web(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         path = urlparse(self.path).path
-        if path == "/" or path.endswith((".html", ".js", ".css")):
+        if path == "/" or path.endswith((".html", ".js", ".css", ".jpg", ".webp", ".mp4")):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 

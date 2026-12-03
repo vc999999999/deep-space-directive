@@ -36,7 +36,7 @@ export function mission(t, decide = silent, target) {
       calls.at(-1).handoff = true;
     },
     line(role, text, reply = false) {
-      const speaker = { power: "洛克", control: "林岚", player: "你" }[role];
+      const speaker = { power: "洛克", control: "林岚", player: "周衡" }[role];
       this.log.push({ speaker, text });
       if (this.log.length > 8) this.log.shift();
       calls.push({ role, text, reply });

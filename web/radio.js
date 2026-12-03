@@ -1,4 +1,5 @@
-const names = { power: "洛克", control: "林岚", player: "你", suit: "舱外服" };
+const names = { power: "洛克", control: "林岚", player: "周衡", suit: "舱外服" };
+const spokenWords = (text) => text.replace(/[\s\p{P}]/gu, "");
 
 export async function withDeadline(controller, ms, request) {
   let timer;
@@ -101,13 +102,17 @@ export class Radio {
       mute.gain.value = 0;
       this.source.connect(this.tap).connect(mute).connect(ctx.destination);
       let speechQueue = Promise.resolve();
+      let speechStart = performance.now();
       this.tap.port.onmessage = ({ data }) => {
         if (ticket !== this.micTicket) return;
         if ("talking" in data) {
+          if (data.talking) speechStart = performance.now();
           this.status(data.talking ? "hearing" : "open");
           return;
         }
-        if (data.pcm)
+        if (data.pcm) {
+          const speechEnd = performance.now() - 1000 * (data.quietFrames || 0) / data.rate;
+          const overlapping = this.recent.filter(({ start, end }) => start < speechEnd && end > speechStart);
           speechQueue = speechQueue
             .then(async () => {
               if (ticket !== this.micTicket) return;
@@ -119,16 +124,14 @@ export class Radio {
               if (!r.ok) throw Error("speech");
               const { text } = await r.json();
               if (ticket !== this.micTicket) return;
-              const clean = (s) => s.replace(/[\s。，、！？.,!?]/g, "");
-              if (
-                text &&
-                !this.recent.some((s) => clean(s).includes(clean(text)) && clean(text).length > 3)
-              )
-                this.onText(text);
+              const words = spokenWords(text);
+              const echo = words.length >= 2 && overlapping.some((line) => line.words.includes(words));
+              if (words && !echo) this.onText(text);
             })
             .catch(() => {
               if (ticket === this.micTicket) this.status("retry");
             });
+        }
       };
       await ctx.resume();
       if (ticket === this.micTicket) this.status("open");
@@ -181,7 +184,7 @@ export class Radio {
     row.className = "call";
     row.dataset.role = role;
     const who = document.createElement("span");
-    who.textContent = names[role];
+    who.textContent = names[role] + (role === "player" ? "（你）" : "");
     row.append(who, document.createTextNode(text));
     for (const child of feed.children) child.classList.add("old");
     feed.append(row);
@@ -194,8 +197,13 @@ export class Radio {
     this.queue = this.queue
       .then(async () => {
         if (this.epoch !== epoch || this.muted) return;
-        this.recent.push(text);
-        if (this.recent.length > 5) this.recent.shift();
+        const playback = { words: spokenWords(text), start: Infinity, end: Infinity };
+        const onStart = () => {
+          if (this.epoch !== epoch || Number.isFinite(playback.start)) return;
+          playback.start = performance.now();
+          this.recent.push(playback);
+          if (this.recent.length > 5) this.recent.shift();
+        };
         const recorded = (await this.pack)[role]?.[text];
         let url;
         if (recorded) {
@@ -232,12 +240,14 @@ export class Radio {
             this.sound?.setStatic?.(true);
             await new Promise((done) => {
               this.finishVoice = done;
+              voice.onplaying = onStart;
               voice.onended = done;
               voice.onerror = done;
               voice.play().catch(done);
             });
             this.sound?.setStatic?.(false);
           } finally {
+            playback.end = performance.now();
             row.classList.remove("transmitting");
             if (!recorded) URL.revokeObjectURL(url);
             if (this.epoch === epoch) this.voicing = this.finishVoice = null;
@@ -253,10 +263,12 @@ export class Radio {
         this.sound?.setStatic?.(true);
         await new Promise((done) => {
           this.finishVoice = done;
+          utter.onstart = onStart;
           utter.onend = done;
           utter.onerror = done;
           window.speechSynthesis.speak(utter);
         });
+        playback.end = performance.now();
         this.sound?.setStatic?.(false);
         if (this.epoch === epoch) this.finishVoice = null;
       })

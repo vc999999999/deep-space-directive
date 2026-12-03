@@ -3,8 +3,8 @@ import { Crew } from "./crew.js";
 import { FaultPanel } from "./fault-panel.js";
 import { InspectionView } from "./inspection-view.js";
 import { SuitSound } from "./sound.js";
-import { Exterior } from "./exterior.js";
 const $ = (id) => document.getElementById(id);
+const shots = "assets/shots/";
 const OXYGEN_SECONDS = 210;
 const seconds = (t) => Math.max(0, Math.ceil(t));
 const clock = (t) =>
@@ -30,18 +30,14 @@ class Mission {
     this.phase = "title";
     this.time = OXYGEN_SECONDS;
     this.inspection = new InspectionView(
-      (port) => {
-        const burned = this.panel.inspect(port);
-        if (burned) this.knownBurned = port;
-        this.crew?.noteActivity();
-        return burned;
-      },
-      (id) => this.examine(id),
+      (port) => this.panel.inspect(port),
+      () => this.crew?.noteActivity(),
     );
     this.sound = new SuitSound();
     this.seq = 0;
     this.hold = null;
     this.busy = false;
+    this.typingUntil = 0;
     this.radio = new Radio(
       (text) => this.hear(text),
       (s) => {
@@ -63,7 +59,18 @@ class Mission {
   change(phase) {
     this.phase = phase;
     $("game").dataset.phase = phase;
+    this.setEcho(phase === "guide" ? "standby" : phase === "ready" ? "received" : null);
     this.render();
+  }
+  setEcho(state) {
+    const labels = { standby: "待发送", transmitting: "等待回执", received: "已收回执" };
+    $("echo-check").hidden = !state;
+    if (state) {
+      $("game").dataset.echo = state;
+      $("echo-status").textContent = labels[state];
+    } else {
+      delete $("game").dataset.echo;
+    }
   }
   get outside() {
     return this.phase === "survey" || this.phase === "eva";
@@ -71,18 +78,19 @@ class Mission {
   get channelOpen() {
     return this.phase === "guide" || this.phase === "ready" || this.outside;
   }
-  async film(name, tail) {
+  async film(name, still = shots + name + "-end.jpg") {
     const v = $("film"),
       ticket = ++this.seq;
     this.stopFilm?.();
     return new Promise((resolve) => {
       let settled = false;
+      new Image().src = still;
       const done = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         if (ticket === this.seq) {
-          if (tail) $("still").src = "assets/" + tail;
+          $("still").src = still;
           v.pause();
           v.classList.remove("on");
           v.onended = v.onerror = v.onplaying = null;
@@ -90,14 +98,19 @@ class Mission {
         }
         resolve(ticket === this.seq);
       };
-      const timer = setTimeout(done, 7800);
+      let timer = setTimeout(done, 8000);
       this.stopFilm = done;
       v.onended = done;
       v.onerror = done;
       v.onplaying = () => {
-        if (ticket === this.seq) v.classList.add("on");
+        if (ticket !== this.seq) return;
+        v.classList.add("on");
+        if (Number.isFinite(v.duration)) {
+          clearTimeout(timer);
+          timer = setTimeout(done, (v.duration - v.currentTime) * 1000 + 1800);
+        }
       };
-      v.src = "assets/" + name + ".mp4";
+      v.src = shots + name + ".mp4";
       v.play().catch(done);
     });
   }
@@ -113,17 +126,19 @@ class Mission {
   cue(which) {
     if (this.radio.muted) return;
     if (which === "alert") this.sound.buzz();
+    else if (which === "echo-return") this.sound.chord([820], 0.14, 0.026);
     else if (which === "success") this.sound.chord([392, 494, 587, 784], 0.9, 0.05);
     else this.sound.key();
   }
   contact(name) {
     // In vacuum only the suit conducts: a low thud through the gloves.
+    if (!["seat", "clamp-pad", "lock"].includes(name)) return;
     const view = $("view");
     view.classList.remove("impact");
     void view.offsetWidth;
     view.classList.add("impact");
     if (this.radio.muted) return;
-    if (name === "seat" || name === "clamp") this.sound.thud(name === "clamp" ? 0.7 : 1);
+    if (name === "seat" || name === "clamp-pad") this.sound.thud(name === "clamp-pad" ? 0.7 : 1);
     else if (name === "lock") this.sound.clunk();
   }
   enter() {
@@ -134,18 +149,16 @@ class Mission {
     this.radio.recent = [];
     this.cancelFilm();
     this.cancelHold();
-    this.inspection.setAvailable(false);
-    this.inspection.setMode("survey");
     const seed = new URLSearchParams(location.search).get("seed");
     this.panel = new FaultPanel(seed);
-    this.exterior = new Exterior(seed);
+    this.inspection.preparePanel(this.panel);
     $("game").removeAttribute("data-panel-tripped");
+    $("game").removeAttribute("data-result");
     Object.assign(this, {
       time: OXYGEN_SECONDS,
       busy: false,
       isolated: false,
       isolatedPort: null,
-      knownBurned: null,
       zeroVerified: false,
       unloaded: false,
       routed: false,
@@ -156,24 +169,30 @@ class Mission {
       powered: false,
       low: false,
       policy: "",
+      typingUntil: 0,
     });
     $("radio").replaceChildren();
     $("message").value = "";
     $("send").disabled = true;
     $("cover").hidden = true;
     $("play").hidden = false;
-    $("still").src = "assets/station.jpg";
+    $("still").src = "assets/echo-standby.webp";
     this.crew = new Crew(this, this.radio);
     $("talk").disabled = false;
     this.sound.setMuted(this.radio.muted);
     this.sound.resume();
     this.change("guide");
     this.radio.status("off");
-    this.radio.line("control", "外勤，听得见吗？碰一下腕表，我看你的自检回波。");
+    this.radio.line("control", "周衡，抓稳绳。给我个回波，我看一下你的工号。");
+    this.crew.startPreflight();
   }
   hear(text) {
     if (!this.channelOpen) return;
     this.radio.line("player", text);
+    if (this.outside && /^(?:(?:洛克|林岚|大家|别试了|氧气不够了)[，,、 ]*)*(?:我(?:要|准备|决定|现在|先)?(?:撤回|撤离|返舱|回船?舱)|申请返舱)(?:了|吧)?[。！!\s]*$/.test(text.trim())) {
+      this.returnToAirlock();
+      return;
+    }
     this.crew.heard(text);
   }
   tryBranch(port) {
@@ -183,8 +202,7 @@ class Mission {
     if (result.matched) {
       this.isolated = true;
       this.isolatedPort = port;
-      this.inspection.setMode("examine");
-      this.inspection.close();
+      $("still").src = "assets/hxb4-worksite.jpg";
       this.change("eva");
     } else {
       this.cue("alert");
@@ -206,13 +224,15 @@ class Mission {
       this.enter();
       return;
     }
-    let film = "",
-      tail = "";
-    if (this.phase === "guide") film = "wrist";
-    else if (this.phase === "ready") {
+    let film, still;
+    if (this.phase === "guide") {
+      this.setEcho("transmitting");
+      film = "echo-send";
+    } else if (this.phase === "ready") {
+      this.setEcho(null);
       this.cue("alert");
-      film = "arrival";
-      tail = "arrival-end.jpg";
+      film = "survey-approach";
+      still = this.inspection.photo.src;
     } else if (this.phase === "survey") {
       if (this.inspection.isOpen) this.inspection.close();
       else this.inspection.open();
@@ -222,43 +242,78 @@ class Mission {
       if (!this.zeroVerified) return;
       if (!this.seated) {
         film = "seat";
-        tail = "seat-end.jpg";
       } else if (!this.locked && this.routed) {
         film = "lock";
-        tail = "lock-end.jpg";
-      } else if (this.fault && this.unloaded && !this.clamped) {
-        film = "clamp";
-        tail = "clamp-end.jpg";
+      } else if (this.crew.canClamp()) {
+        film = "clamp-pad";
+      } else if (this.crew.canRequestTest() && !this.crew.testCleared) {
+        setChannelEditing(true);
+        return;
       }
     }
     if (!film) return;
+    if (this.outside) this.crew.beginExteriorWork();
     this.busy = true;
     this.motion = film;
     this.cue("click");
     this.render();
-    if (!(await this.film(film, tail))) return;
-    this.busy = false;
+    if (film === "survey-approach" && !(await this.inspection.loadPhoto())) {
+      this.busy = false;
+      this.setEcho("received");
+      this.radio.line("suit", "电箱近景未载入，请再点一次「转向接线箱」。");
+      this.render();
+      return;
+    }
+    if (!(await this.film(film, still))) return;
     this.contact(film);
-    if (film === "wrist") {
+    if (film === "lock") {
+      this.motion = "reveal";
+      this.render();
+      if (!(await this.film("reveal"))) return;
+    }
+    this.busy = false;
+    if (film === "echo-send") {
       this.change("ready");
-      this.radio.line("control", "回波收到了。你那边就绪，开始时叫我们。");
-    } else if (film === "arrival") {
+      this.radio.line("control", "回波收到了。三号门还能开一次，周衡，我把这次留给你。");
+    } else if (film === "survey-approach") {
       this.change("survey");
-      this.inspection.setAvailable(true);
       this.crew.startSurvey();
     } else if (film === "seat") {
       this.seated = true;
       this.crew.wake("power", "配电台的插接检测触点已闭合，现在可以开锁环旁路。");
     } else if (film === "lock") {
       this.locked = true;
-      this.crew.wake("control", "工位先导触点刚刚导通。");
-    } else if (film === "clamp") {
+      this.crew.wake("control", "先导触点刚导通。你看不到周衡的手，试电前要等他明确放行。");
+    } else if (film === "clamp-pad") {
       this.clamped = true;
-      this.crew.wake("control", "接触曲线由抖动转为稳定。");
+      this.crew.wake("control", "先导读数稳了，尚未带载。你看不到舱外的手，等本次放行。");
     }
     this.crew?.noteActivity();
-    this.cue("click");
+    this.cue(film === "echo-send" ? "echo-return" : "click");
     this.render();
+  }
+  async showFlash() {
+    this.busy = true;
+    this.motion = "flicker";
+    this.render();
+    if (!(await this.film("flicker"))) return;
+    this.busy = false;
+    this.render();
+  }
+  async returnToAirlock() {
+    if (!this.outside) return;
+    this.crew.stop();
+    this.cancelFilm();
+    this.cancelHold();
+    this.change("returning");
+    setChannelEditing(false);
+    $("talk").disabled = true;
+    this.radio.stopMic();
+    this.radio.handoff("control", "应急门开了，周衡。抓好绳，我接你回来。");
+    this.busy = true;
+    this.motion = "retreat";
+    this.render();
+    if (await this.film("retreat")) this.finish("retreat");
   }
   async success() {
     this.crew.stop();
@@ -270,25 +325,31 @@ class Mission {
     this.cue("success");
     this.radio.stopMic();
     this.render();
-    if (await this.film("restore", "restore-end.jpg")) this.finish("success");
+    if (!(await this.film("restore"))) return;
+    this.motion = "homecoming";
+    this.change("returning");
+    this.radio.line("control", "三号门供电正常。周衡，进来吧。");
+    if (await this.film("homecoming")) this.finish("success");
   }
   finish(result) {
     if (this.phase === "end") return;
     this.crew.stop();
     this.cancelHold();
     this.cancelFilm();
-    this.inspection.setAvailable(false);
     this.busy = false;
     this.radio.stopMic();
-    if (result !== "success") this.radio.clearAudio();
+    if (result === "oxygen") {
+      this.radio.clearAudio();
+      this.sound.setMuted(true);
+    }
     this.change("end");
     setChannelEditing(false);
     $("play").hidden = true;
     $("cover").hidden = false;
     const cards = {
-      success: ["供电恢复", "带载测试通过。三号气闸恢复供电，返舱余氧 " + clock(this.time) + "。"],
-      retreat: ["安全撤回", "洛克收回了安全绳。外部作业中止，主路已移交舱内值守。"],
-      oxygen: ["通讯中断", "作业氧耗尽。舱内失去你的遥测信号。"],
+      success: ["修复返舱", "三号门在你身后合上。照明和门机都已恢复，林岚留给你的应急电还在。返舱余氧 " + clock(this.time) + "。"],
+      retreat: ["安全撤回", "林岚用留给你的应急电开了门。周衡已返舱，三号气闸封闭，等待下一班维修。"],
+      oxygen: ["通讯中断", "舱外服余氧耗尽。控制台上，周衡的遥测信号消失了。"],
     };
     [$("title").textContent, $("premise").textContent] = cards[result];
     $("start").firstElementChild.textContent = "再次出舱";
@@ -303,9 +364,9 @@ class Mission {
   }
   release() {
     if (this.hold === null) return;
-    const long = performance.now() - this.hold >= 1000 && this.outside && !this.busy;
+    const long = performance.now() - this.hold >= 1000 && this.outside;
     this.cancelHold();
-    if (long) this.finish("retreat");
+    if (long) this.returnToAirlock();
     else this.operate();
   }
   cancelHold() {
@@ -318,9 +379,9 @@ class Mission {
     this.sound.heartRate = 56 + (1 - this.time / OXYGEN_SECONDS) * 42;
     this.sound.tick(dt, exertion);
     if (this.outside) {
-      this.time = Math.max(0, this.time - dt);
+      if (form.hidden || now > this.typingUntil) this.time = Math.max(0, this.time - dt);
       if (!this.time) this.finish("oxygen");
-      else if (this.hold !== null && !this.busy && now - this.hold >= 1000) this.finish("retreat");
+      else if (this.hold !== null && now - this.hold >= 1000) this.returnToAirlock();
       else if (!this.low && this.time < 25) {
         this.low = true;
         this.cue("alert");
@@ -337,31 +398,21 @@ class Mission {
     const activity = jobStatus[station.job?.action];
     return activity ? name + activity : objective;
   }
-  examine(id) {
-    const text =
-      this.exterior?.examine(id) ||
-      {
-        airlock: "03 号气闸门，内侧待机灯亮着，舱门闭合。",
-      }[id];
-    if (!text) return null;
-    this.crew?.noteActivity();
-    return text;
-  }
   observe() {
     // What the operator can see right now — not a script of what to do next.
     if (this.phase === "guide")
       return {
-        stage: "工前自检",
-        objective: "舱外服在线，腕表自检回波待确认",
-        action: "检查腕表",
+        stage: "周衡  /  工前自检",
+        objective: "抓稳安全绳，向林岚发出舱外服自检回波",
+        action: "发送回波",
       };
     if (this.phase === "ready")
-      return { stage: "工前自检", objective: "自检回波正常，外勤就绪", action: "开始作业" };
+      return { stage: "周衡  /  工前自检", objective: "应急电留作返舱。右手边是 HXB-4", action: "转向接线箱" };
     if (this.phase === "survey") {
       let objective = this.inspection.isOpen
-        ? "面板特写：三个绑扎端口，找发黑的那个"
-        : "HXB-4 在左前方，三个端口的焦痕情况未明";
-      if (this.panel.lastTrip) objective = "保护跳闸了，换个端口再报";
+        ? "看清哪个口有焦痕，在公共频道报给洛克"
+        : "电箱侧面竖着三个圆口，只有你能看清护圈";
+      if (this.panel.lastTrip) objective = "支路保护跳闸。再看一眼触点，告诉洛克你的发现";
       if (this.crew.station.power.hold) objective = "洛克停手了，在频道里等放行";
       return {
         stage: "外部馈电  /  HXB-4",
@@ -372,11 +423,14 @@ class Mission {
     if (this.phase === "eva" || this.phase === "restored") {
       let objective,
         action;
-      if (!this.zeroVerified) {
-        objective = this.waitingFor("control", "主闸已断，舱内在复核电压");
+      if (this.fault && !this.unloaded) {
+        objective = "门灯闪灭，电缆滑了一截。等洛克卸下测试负载";
+        action = "等待卸载";
+      } else if (!this.zeroVerified) {
+        objective = this.waitingFor("control", this.fault ? "洛克已卸载，等林岚重新量电压" : "支路已断，等林岚独立验零");
         action = "等待验零";
       } else if (!this.seated) {
-        objective = "插座在面板右下，接头还没入槽";
+        objective = "支路已验零，对准白色面板下方的备用座";
         action = "推入接头";
       } else if (!this.routed) {
         objective = this.waitingFor("power", "接头入槽，锁环旁路还空着");
@@ -384,37 +438,50 @@ class Mission {
       } else if (!this.locked) {
         objective = "旁路已接，锁环还松着";
         action = "旋紧锁环";
-      } else if (this.fault && !this.unloaded) {
-        objective = this.waitingFor("power", "测试支路带电跳变，等卸载");
-        action = "等待卸载";
-      } else if (this.fault && !this.clamped) {
-        objective = "支路已卸，固定夹下的电缆在晃";
-        if (this.exterior?.notes.includes("foam")) objective += "，垫胶翘边你已记下";
+      } else if (this.crew.testCleared || this.powered) {
+        objective = this.powered ? "三号门顶的工作灯亮稳了" : this.waitingFor("control", "放行已发出，林岚接手试电");
+        action = this.powered ? "供电恢复" : this.crew.canClamp() ? "撤回放行并压夹" : "等待带载";
+      } else if (!this.clamped) {
+        objective = this.fault ? "电缆滑出了夹口，外侧已重新验零" : "锁环已紧。可以查看线夹，也可以回话让林岚试电";
         action = "压紧固定夹";
       } else {
-        objective = this.powered
-          ? "气闸照明恢复"
-          : this.waitingFor("control", "舱内正在确认负载");
-        action = this.powered ? "供电恢复" : "等待带载";
+        objective = this.crew.station.power.hold
+          ? "配电台按你的要求暂停。先告诉洛克继续，再交给林岚试电"
+          : "夹扣已咬住，手已撤开。林岚在等你放行";
+        action = "回话放行";
       }
       return { stage: "外部馈电  /  03 号气闸", objective, action };
     }
+    if (this.phase === "returning") return {
+      stage: "三号气闸",
+      objective: this.powered ? "工作灯常亮，沿栈桥返回舱内" : "应急电已接入，沿安全绳返舱",
+      action: "正在返舱",
+    };
     return { stage: "", objective: "", action: "" };
   }
   render() {
+    let target = null;
+    if (this.phase === "survey") target = "survey";
+    if (this.phase === "eva" && !this.crew.testCleared && this.crew.canClamp()) target = "clamp";
+    this.inspection.setTarget(target);
     $("clock").textContent = clock(this.time);
     $("reserve").style.width = (this.time / OXYGEN_SECONDS) * 100 + "%";
     $("telemetry").classList.toggle("low", this.time < 25);
     const view = this.observe();
-    let action = view.action || "检查腕表";
-    if (this.busy)
+    let action = view.action || "发送回波";
+    if (this.busy && this.motion === "echo-send")
+      action = "跳过回波动画";
+    else if (this.busy)
       action =
         ({
-          wrist: "正在自检",
-          arrival: "进入作业",
+          "survey-approach": "进入作业",
           seat: "正在插接",
           lock: "正在锁紧",
-          clamp: "正在固定",
+          reveal: "查看线夹",
+          "clamp-pad": "正在固定",
+          flicker: "门灯失电",
+          retreat: "正在返舱",
+          homecoming: "正在返舱",
           restore: "供电恢复",
         }[this.motion] || action) + " · 再按 E 跳过";
     if (this.phase === "restored") action = "测试通过";
@@ -425,11 +492,20 @@ class Mission {
     $("action").textContent = action;
     $("work").setAttribute("aria-busy", String(this.busy));
     $("retreat").textContent = this.outside ? "长按 E 一秒撤回" : "";
+    if (!form.hidden) $("clearance").hidden = !this.canSendClearance() || !!input.value.trim();
+  }
+  canSendClearance() {
+    return this.phase === "eva" && this.crew.canRequestTest() &&
+      !this.crew.testCleared && !this.crew.station.power.hold;
   }
 }
 const game = new Mission();
 window.__dsd = { game };
 $("start").onclick = () => game.enter();
+$("echo-key").onclick = () => {
+  if (!form.hidden) setChannelEditing(false);
+  if (game.phase === "guide" && !game.busy) game.operate();
+};
 const work = $("work");
 work.onpointerdown = (e) => {
   if (e.button !== 0) return;
@@ -454,6 +530,7 @@ function setChannelEditing(editing) {
   reply.setAttribute("aria-expanded", String(editing));
   if (editing) {
     game.cancelHold();
+    $("clearance").hidden = !game.canSendClearance() || !!input.value.trim();
     input.focus({ preventScroll: true });
     const feed = $("radio");
     feed.scrollTop = feed.scrollHeight;
@@ -472,7 +549,14 @@ form.onfocusout = (e) => {
     setChannelEditing(false);
 };
 input.oninput = () => {
+  game.typingUntil = performance.now() + 1800;
   $("send").disabled = !input.value.trim();
+};
+input.addEventListener("compositionupdate", () => { game.typingUntil = performance.now() + 1800; });
+$("clearance").onclick = () => {
+  if (!game.canSendClearance() || form.hidden) return;
+  game.hear($("clearance").textContent);
+  returnToWork();
 };
 input.addEventListener("compositionstart", () => {
   composing = true;
@@ -495,7 +579,7 @@ $("talk").onclick = () => {
 };
 $("sound").onclick = () => {
   game.radio.muted = !game.radio.muted;
-  game.sound.setMuted(game.radio.muted);
+  game.sound.setMuted(game.radio.muted || (game.phase === "end" && $("game").dataset.result === "oxygen"));
   if (game.radio.muted) game.radio.clearAudio();
   $("sound").classList.toggle("muted", game.radio.muted);
   $("sound").setAttribute("aria-pressed", String(game.radio.muted));

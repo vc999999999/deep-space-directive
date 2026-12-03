@@ -33,7 +33,9 @@ test("the online switch options reflect only the exterior player's reported evid
     ["A口和C口都很正常，有焦痕的是B口。", ["B"]],
     ["B口的金属环右侧发黑，C的亮边是连续的。", ["B"]],
     ["先排除C，洛克，请隔离Ｂ路。", ["B"]],
-    ["我刚说错了，是左边那个。", ["A"]],
+    ["我刚说错了，是最上面那个。", ["A"]],
+    ["最下面那个护圈烧焦了。", ["C"]],
+    ["B口上方发黑。", ["B"]],
     ["A有焦痕，不对，是C口。", ["C"]],
   ];
   for (const [text, expected] of cases) {
@@ -45,6 +47,16 @@ test("the online switch options reflect only the exterior player's reported evid
       expected.map((port) => "isolate_" + port), text);
   }
   assert.deepEqual(attempts, []);
+});
+
+test("the front inlet and horizontal directions do not identify a side branch", async (t) => {
+  const { turns, say, advance } = mission(t, silent, "C");
+  for (const line of ["下方的备用口有焦痕。", "白色面板下方有焦痕。", "右边那个好像发黑了。"]) {
+    say(line);
+    await advance(200);
+    const power = turns.findLast((turn) => turn.role === "power");
+    assert.ok(!Object.keys(power.options).some((key) => key.startsWith("isolate_")), line);
+  }
 });
 
 test("local operators cancel stale evidence and isolate only the newly reported burned socket", async (t) => {

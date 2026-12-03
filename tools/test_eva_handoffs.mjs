@@ -2,6 +2,99 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mission, onDuty, silent } from "./eva_test_mission.mjs";
 
+function atTrial(t, decide = silent) {
+  const run = mission(t, decide);
+  Object.assign(run.game, { zeroVerified: true, seated: true, routed: true, locked: true });
+  return run;
+}
+
+test("the crew waits for current consent; an early clamp gives a first-pass repair", async (t) => {
+  const { crew, game, say, advance, calls } = atTrial(t);
+  crew.wake("control", "先导触点导通");
+  await advance(28000);
+  assert.equal(crew.testCleared, false);
+  assert.equal(game.fault, undefined);
+  assert.equal(calls.filter((call) => call.text.includes("手撤开")).length, 1);
+  say("等一下，胶垫出来了");
+  assert.equal(crew.station.power.hold, false);
+  assert.equal(crew.station.control.hold, true);
+  assert.ok(crew.canClamp());
+  crew.beginExteriorWork();
+  game.busy = true;
+  say("林岚，手撤了，可以试电。");
+  assert.equal(crew.testCleared, false);
+  Object.assign(game, { busy: false, clamped: true });
+  say("林岚，手撤了，可以试电。");
+  assert.equal(crew.testCleared, true);
+  await advance(6000);
+  assert.equal(game.phase, "restored");
+  assert.ok(!game.fault);
+  assert.equal(crew.testCleared, false);
+});
+
+test("questions, hearsay, future directions and readiness reports do not grant a load test", (t) => {
+  const { crew, say } = atTrial(t);
+  for (const line of [
+    "我手还没撤，能试了吗？", "等我手撤了，你试。", "洛克刚才说，可以试电。", "你说的「可以试电」是什么意思？",
+    "如果我说可以，你试。", "手出来后，你试一下。", "检查好了。", "继续。", "洛克，你试。", "我没说可以，试一下。",
+    "我还没撤手呢，先别试", "洛克说可以试电，但我还在弄", "还不能试电", "等我撤开再试", "你可以试了吗", "别试，等一下",
+  ]) {
+    say(line);
+    assert.equal(crew.testCleared, false, line);
+    assert.equal(crew.duty(crew.station.control), null, line);
+  }
+  say("我撤开了，试吧");
+  assert.equal(crew.duty(crew.station.control), "test");
+});
+
+test("a late stop or renewed exterior work cancels a load and requires a fresh handoff", async (t) => {
+  const { crew, game, say, advance } = atTrial(t);
+  for (const interrupt of [() => say("取消测试。"), () => say("我手还在里面，能试吗？"),
+      () => say("洛克说可以试电，但我还在弄"), () => say("先别试，听得到吗？"), () => crew.beginExteriorWork()]) {
+    say("林岚，可以试电。");
+    await advance(350);
+    assert.equal(crew.station.control.job?.action, "test");
+    interrupt();
+    await advance(3000);
+    assert.equal(crew.testCleared, false);
+    assert.ok(!game.powered && !game.fault);
+  }
+});
+
+test("the previous repair is recalled only by its operator and only after a cue", (t) => {
+  const { crew, say } = atTrial(t);
+  const { power, control } = crew.station;
+  assert.equal(crew.observations(power).上班的线夹, undefined);
+  assert.equal(crew.observations(control).上班的线夹, undefined);
+  say("林岚，垫胶从夹口翘出来了。");
+  assert.match(crew.observations(power).上班的线夹, /垫过胶/);
+  assert.equal(crew.observations(control).上班的线夹, undefined);
+});
+
+test("a modeled claim of successful load is suppressed until the actual test passes", async (t) => {
+  const { crew, game, calls, say, advance } = atTrial(t, (turn) =>
+    ({ action: onDuty(turn), line: "供电恢复，门灯已经亮了。" }));
+  crew.wake("control", "先导触点闭合");
+  await advance(3000);
+  say("可以试电。");
+  await advance(3500);
+  assert.ok(game.fault && !game.powered);
+  assert.ok(!calls.some(({ text }) => text.includes("供电恢复")));
+});
+
+test("a revoked model turn cannot apply load after a second exterior operation", async (t) => {
+  let finish;
+  const { crew, game, say, advance } = atTrial(t, (turn) => turn.options.test
+    ? new Promise((resolve) => { finish = resolve; }) : silent(turn));
+  say("林岚，我撤开了，可以试电。");
+  await advance(300);
+  crew.beginExteriorWork();
+  finish({ action: "test", line: "过期放行。" });
+  await advance(5000);
+  assert.equal(crew.testCleared, false);
+  assert.ok(!game.powered && !game.fault);
+});
+
 test("each exterior action has a separate onboard prerequisite", (t) => {
   const { game, crew, say } = mission(t, silent, "A");
   const { power, control } = crew.station;
@@ -22,17 +115,24 @@ test("each exterior action has a separate onboard prerequisite", (t) => {
   crew.complete(power, "route");
   assert.equal(can(control, "test"), false);
   game.locked = true;
+  assert.equal(can(control, "test"), false);
+  say("林岚，试一下。");
   crew.complete(control, "test");
   assert.equal(can(control, "test"), false);
   assert.equal(can(power, "unload"), true);
   crew.complete(power, "unload");
   assert.equal(can(control, "test"), false);
+  assert.equal(crew.canClamp(), false);
+  crew.complete(control, "verify");
+  assert.equal(crew.canClamp(), true);
   game.clamped = true;
+  assert.equal(can(control, "test"), false);
+  say("林岚，可以送电。");
   assert.equal(can(control, "test"), true);
 });
 
 test("operators can skip chatter while reporting each confirmed handoff without polling", async (t) => {
-  const { crew, game, turns, calls, policies, advance } = mission(t, (turn) => {
+  const { crew, game, turns, calls, policies, say, advance } = mission(t, (turn) => {
     const duty = onDuty(turn);
     if (duty === "verify") return { action: "check", line: "" };
     if (duty === "test") return { action: "standby", line: "" };
@@ -47,30 +147,31 @@ test("operators can skip chatter while reporting each confirmed handoff without 
   await advance(1500);
   assert.equal(game.routed, true);
   game.locked = true;
-  crew.wake("control", "先导触点导通");
+  say("林岚，手出来了，试一下。");
   await advance(12000);
   assert.equal(game.unloaded, true);
   const fault = turns.find((turn) => turn.options.unload);
   assert.match(fault.observations.测试支路, /跳变/);
-  assert.match(fault.observations.这次跳变让你想起, /垫过胶/);
+  assert.match(fault.observations.上班的线夹, /垫过胶/);
   const failureSeen = turns.find((turn) => turn.role === "control" && turn.observations.上次带载 === "间歇断开");
   assert.match(failureSeen.event, /你刚做的带载测试跳了/);
-  assert.equal(turns.length, 5);
+  assert.equal(game.zeroVerified, true);
   game.clamped = true;
-  crew.wake("control", "复位后的曲线稳定");
+  say("林岚，再试一次。");
   await advance(10000);
   assert.equal(game.phase, "restored");
-  assert.deepEqual(turns.map(onDuty), ["verify", "route", "test", "unload", "standby", "test"]);
-  assert.deepEqual(calls.map((call) => [call.role, call.text]), [
+  assert.deepEqual(turns.map(onDuty).filter((job) => job !== "standby"), ["verify", "route", "test", "unload", "verify", "test"]);
+  assert.deepEqual(calls.filter((call) => call.handoff).map((call) => [call.role, call.text]), [
     ["control", "外侧也是零。外勤，可以插。"],
     ["power", "锁环放开了，你拧吧。林岚，备用在你手上。"],
     ["control", "掉了。洛克，先把测试负载摘掉，外边别碰线。"],
-    ["power", "卸下来了。外勤，托住线，压下固定夹。"],
+    ["power", "测试负载卸下来了。林岚，再量一次。"],
+    ["control", "复测零伏了。周衡，可以重新固定。"],
     ["control", "电流稳住了。看门顶上，灯回来了。"],
   ]);
-  assert.ok(calls.every((call) => call.handoff));
+  assert.ok(calls.filter((call) => call.role !== "player").every((call) => call.handoff));
   assert.equal(turns[1].channel.at(-1).text, calls[0].text);
-  assert.ok(turns.at(-1).event.includes(calls[3].text));
+  assert.ok(turns.at(-1).event.includes("复测零伏"));
   assert.ok(policies.every((label) => label === "glm-5.3-flash"));
 });
 
@@ -129,12 +230,12 @@ test("a peer's work chatter and the local meter edge share one turn", async (t) 
     return silent(turn);
   });
   Object.assign(game, { zeroVerified: true, seated: true, routed: true, locked: true });
-  crew.wake("control", "先导触点导通");
+  crew.heard("林岚，试电。");
   await advance(6000);
   const turn = turns.find((turn) => turn.options.unload);
   assert.match(turn.event, /同伴频道/);
   assert.match(turn.event, /负载突然跳变/);
-  assert.match(turn.channel[0].text, /卡手套/);
+  assert.ok(turn.channel.some((line) => line.text.includes("卡手套")));
   assert.deepEqual(calls.filter((line) => !line.handoff).map((line) => line.text), ["这扳手又卡手套。", "下班记得换一把。"]);
 });
 
@@ -145,14 +246,13 @@ test("an unaddressed aside during unloading can get one spontaneous reply while 
     return silent(turn);
   });
   Object.assign(game, { isolated: true, zeroVerified: true, seated: true, routed: true, locked: true });
-  crew.wake("control", "先导触点导通");
+  crew.heard("可以试电。");
   await advance(22000);
   assert.equal(game.unloaded, true);
   const chatter = calls.filter((line) => !line.handoff);
   assert.deepEqual(chatter.map((line) => line.role), ["power", "control"]);
   assert.equal(chatter[1].reply, true);
-  assert.equal(turns.length, 3);
-  assert.match(turns.at(-1).event, /上班垫的那块胶/);
+  assert.ok(turns.some((item) => item.event.includes("上班垫的那块胶")));
 });
 
 test("a stopped mission discards an in-flight proposal and scheduled work", async (t) => {
@@ -336,7 +436,7 @@ test("rules recover from ambiguity, a wrong trip and a correction in the same wo
   assert.equal(game.phase, "survey");
   assert.equal(game.panel.lastTrip, "C");
   assert.ok(calls.some((call) => call.role === "control" && /还挂着故障/.test(call.text)));
-  say("不是Ｃ，是Ｂ，右侧那个原来是好的。");
+  say("不是Ｃ，是Ｂ，下面那个原来是好的。");
   await advance(5000);
   assert.deepEqual(attempts, ["C", "B"]);
   assert.equal(game.phase, "eva");
@@ -403,7 +503,7 @@ test("a correction replaces an in-flight proposal immediately, and invalidates w
   assert.equal(signal.aborted, true);
   await advance(3000);
   assert.equal(crew.station.power.job.action, "isolate_B");
-  say("我看错了，右边那路才对。");
+  say("我看错了，下面那路才对。");
   assert.equal(crew.station.power.job, null);
   await advance(4000);
   assert.equal(game.phase, "eva");

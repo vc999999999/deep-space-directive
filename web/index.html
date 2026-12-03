@@ -14,7 +14,10 @@
   <body>
     <main id="game" data-phase="title">
       <div id="view" aria-hidden="true">
-        <img id="still" src="assets/station.jpg" alt="" /><video
+        <img id="still" src="assets/echo-standby.webp" alt="" />
+        <img id="title-art" src="assets/orbit-cover.webp" fetchpriority="high" alt="" />
+        <canvas id="panel-frame"></canvas>
+        <video
           id="film"
           playsinline
           muted
@@ -34,13 +37,14 @@
         </div>
       </header>
       <section id="cover">
-        <div class="rule">EVA <b>/</b> 外勤作业 07</div>
+        <div class="rule">EVA <b>/</b> 三号气闸</div>
         <h1 id="title">舱外接线</h1>
-        <p id="premise">HXB-4 的一条支路出了故障。舱内看不到箱体，洛克和林岚在频道里等你的现场回报。</p>
-        <button id="start"><span>进入工位</span><span>↗</span></button
-        ><small id="onboard">在公共频道打字与船员协作，也可以开启语音。</small>
+        <p id="premise"><strong>你是周衡，舱外维修员。</strong>气闸断电了。舱内的配电员洛克和控制员林岚都在频道里，等你报出哪个接口有烧痕。</p>
+        <button id="start"><span>进入工位</span><span aria-hidden="true">↗</span></button>
+        <small id="onboard">公共频道支持文字和语音。</small>
       </section>
       <section id="play" hidden>
+        <button id="echo-key" type="button" tabindex="-1" aria-label="按下腕机发送回波"></button>
         <div id="inspection-map" hidden>
           <button type="button" id="inspection-hotspot" aria-label="靠近查看 HXB-4 接线箱" aria-expanded="false" aria-controls="inspection-view">
             <span>HXB-4 ↗</span><i aria-hidden="true"></i>
@@ -55,16 +59,12 @@
             </div>
             <div class="inspection-optic">
               <canvas id="inspection-image" width="828" height="528" aria-hidden="true"></canvas>
+              <img id="inspection-detail-image" src="assets/pad-loose.jpg" alt="" hidden />
               <div id="inspection-ports" role="group" aria-label="接线箱端口">
+                <span id="bypass-label">备用入口</span>
                 <button type="button" data-port="A" aria-label="检查 A 口"><span>A</span></button>
                 <button type="button" data-port="B" aria-label="检查 B 口"><span>B</span></button>
                 <button type="button" data-port="C" aria-label="检查 C 口"><span>C</span></button>
-              </div>
-              <div id="inspection-examine" role="group" aria-label="周边细查" hidden>
-                <button type="button" data-detail="foam"><span>垫胶</span></button>
-                <button type="button" data-detail="tether"><span>安全绳</span></button>
-                <button type="button" data-detail="tag"><span>值更牌</span></button>
-                <button type="button" data-detail="airlock"><span>气闸门</span></button>
               </div>
             </div>
             <p id="inspection-evidence" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -83,16 +83,16 @@
             </button>
             <form id="compose" hidden>
               <div class="compose-head">
-                <label for="message">公共频道</label>
+                <label for="message">公共频道 · 周衡（你）</label>
                 <small id="input-hint">Enter 发送 · Esc 收起</small>
               </div>
+              <button type="button" id="clearance" aria-label="在公共频道发送：林岚，手撤了，可以试电。" hidden>林岚，手撤了，可以试电。</button>
               <div class="compose-row">
                 <input
                   id="message"
                   autocomplete="off"
                   maxlength="180"
                   enterkeyhint="send"
-                  aria-label="公共频道消息"
                   aria-describedby="input-hint"
                   placeholder="给洛克和林岚回话…"
                 />
@@ -102,8 +102,23 @@
             </form>
           </section>
           <footer>
-            <div id="task"><span id="stage">工前自检</span><strong id="objective">检查腕表</strong></div>
-            <button id="work"><kbd>E</kbd><span id="action">检查腕表</span></button>
+            <div class="work-order">
+              <section id="echo-check" aria-labelledby="echo-title" hidden>
+                <div class="echo-head">
+                  <h2 id="echo-title">舱外服回波</h2>
+                  <span id="echo-status" role="status"></span>
+                </div>
+                <div class="echo-trace" aria-hidden="true">
+                  <svg viewBox="0 0 240 26" preserveAspectRatio="none">
+                    <path class="echo-baseline" d="M0 14 H240"/>
+                    <path class="echo-pulse" d="M0 14 h4 v-6 h4 v12 h4 V5 h5 v16 h4 V10 h4 v4 h5"/>
+                  </svg>
+                </div>
+                <div class="echo-stations"><span>周衡 · 舱外</span><span>林岚 · 控制台</span></div>
+              </section>
+              <div id="task"><span id="stage">工前自检</span><strong id="objective">舱外服回波自检</strong></div>
+              <button id="work"><kbd>E</kbd><span id="action">发送回波</span></button>
+            </div>
             <div class="aux">
               <button type="button" id="talk" aria-pressed="false">开启麦克风</button>
             </div>

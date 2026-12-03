@@ -16,13 +16,14 @@ async function finishShift(run, turnBudget) {
   await advance(turnBudget);
   assert.equal(game.routed, true);
   game.locked = true;
-  crew.wake("control", "先导触点导通");
-  await advance(2 * turnBudget);
+  say("可以试电。");
+  await advance(3 * turnBudget);
   assert.equal(game.fault, true);
   assert.equal(game.unloaded, true);
+  assert.equal(game.zeroVerified, true);
   game.clamped = true;
-  crew.wake("control", "复位后的曲线稳定");
-  await advance(turnBudget);
+  say("夹子好了，再试一下。");
+  await advance(turnBudget + 3300);
   assert.equal(game.phase, "restored");
   assert.deepEqual(run.attempts, ["B"]);
 }
@@ -57,7 +58,7 @@ test("unresponsive crew requests time out at every station and the shift finishe
     signals.push(signal);
     return neverAnswers();
   }, "B");
-  // Six consecutive decisions, including both load tests, fit inside the 210 s shift.
+  // Both explicit handoffs and a second independent meter reading fit inside 210 s.
   await finishShift(run, 22000);
   assert.ok(signals.length >= 6 && signals.every((signal) => signal.aborted));
   assert.ok(run.policies.length >= 6 && run.policies.every((label) => label === "规则接替"));

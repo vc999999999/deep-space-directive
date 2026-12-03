@@ -18,7 +18,7 @@ def turn():
     return {"role": "power", "event": "外勤向你报了端口",
             "options": {"standby": "待命", "isolate_A": "隔离 A 支路", "ask_port": "问外勤"},
             "observations": {"上次操作开关": "尚未操作", "外勤口述": "洛克，A 口边上有标记。"},
-            "channel": [{"speaker": "你", "text": "洛克，A 口边上有标记。"}]}
+            "channel": [{"speaker": "周衡", "text": "洛克，A 口边上有标记。"}]}
 
 
 def completion(action, line):
@@ -50,6 +50,24 @@ class CrewTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_survey_media_revalidates_after_a_scene_update(self):
+        for path, headers, status in [
+            ("/assets/survey-panel.webp", {}, 200),
+            ("/assets/shots/survey-approach.mp4", {"Range": "bytes=0-15"}, 206),
+            ("/assets/arrival-end.jpg", {}, 404),
+        ]:
+            with self.subTest(path=path):
+                connection = HTTPConnection(*self.server.server_address, timeout=2)
+                try:
+                    connection.request("GET", path, headers=headers)
+                    response = connection.getresponse()
+                    response.read()
+                    self.assertEqual(response.status, status)
+                    if status != 404:
+                        self.assertEqual(response.getheader("Cache-Control"), "no-cache")
+                finally:
+                    connection.close()
+
     def test_env_overrides_project_file(self):
         with TemporaryDirectory() as folder:
             env = Path(folder) / ".env"
@@ -75,6 +93,7 @@ class CrewTests(unittest.TestCase):
     @patch("eva_service.build_opener")
     def test_remote_turn_contains_only_intended_context(self, opener):
         data = turn()
+        data["channel"][0]["speaker"] = "你"  # Earlier clients used the player's UI label.
         data["faultPort"] = data["channel"][0]["extra"] = "private-test-marker"
         opener.return_value.open.return_value = completion("isolate_A", "")
         self.assertEqual(self.call("/crew", data), (200, {"action": "isolate_A", "line": ""}))
@@ -102,6 +121,28 @@ class CrewTests(unittest.TestCase):
         self.assertEqual(json.loads(context["content"])["event"], data["event"])
 
     @patch("eva_service.build_opener")
+    def test_preflight_and_reported_clamp_are_distinct_from_private_repair_memory(self, opener):
+        for role, readings in [
+            ("power", {"工前通联": "等待舱外服回波", "备用支路": "尚未接入"}),
+            ("control", {"工前通联": "已确认回波", "应急门电源": "留作返舱"}),
+            ("power", {"上班的线夹": "上一班垫过胶", "周衡最近的线夹口述": "垫胶翘起来了。"}),
+            ("control", {"锁环旁路已接入": True, "周衡最近的线夹口述": "更正，垫胶压平了。",
+                         "已交接的隔离支路": "B"}),
+        ]:
+            with self.subTest(role=role, readings=readings):
+                opener.return_value.open.return_value = completion("standby", "")
+                data = dict(turn(), role=role, observations=readings, options={"standby": "等"})
+                self.assertEqual(self.call("/crew", data)[0], 200)
+                req, = opener.return_value.open.call_args.args
+                system, context = json.loads(req.data)["messages"]
+                self.assertNotIn(eva_service.SURVEY_INSTRUCTIONS, system["content"])
+                self.assertEqual(json.loads(context["content"])["observations"], readings)
+
+        _, context = eva_service.crew_turn(dict(turn(), role="control", observations={"控制台有备用电": False},
+                                                options={"standby": "等"}))
+        self.assertEqual(context["observations"], {"锁环旁路已接入": False})
+
+    @patch("eva_service.build_opener")
     def test_station_gates_and_line_filter(self, opener):
         for action, line, expected in [
             ("standby", "怎么了？", (200, {"action": "standby", "line": "怎么了？"})),
@@ -118,7 +159,7 @@ class CrewTests(unittest.TestCase):
 
     @patch("eva_service.build_opener")
     def test_stations_receive_independent_turns_after_a_failed_switch(self, opener):
-        report = {"speaker": "你", "text": "刚才看错了，我再看一眼。"}
+        report = {"speaker": "周衡", "text": "刚才看错了，我再看一眼。"}
         power = dict(turn(), event="配电台记录到开关动作。", channel=[report],
                      observations={"上次操作开关": "A，开关已动作", "外勤口述": report["text"]})
         control = dict(turn(), role="control", event="故障总表仍然非零。", channel=[report],
@@ -155,6 +196,7 @@ class CrewTests(unittest.TestCase):
         for role, key, value in [
             ("power", "故障端口", "C"), ("control", "上次操作开关", "A"),
             ("power", "外侧故障总表", "非零"), ("control", "已验零", "true"),
+            ("control", "上班的线夹", "上一班垫过胶"), ("power", "应急门电源", "留作返舱"),
             ("power", "外勤口述", {"faultPort": "C"}),
         ]:
             with self.subTest(role=role, key=key):
