@@ -83,10 +83,12 @@ class CrewTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIs(health["crew"], True)
         self.assertEqual(health["crew_model"], "glm-5.3-flash")
+        self.assertEqual(health["slice_crew_model"], "qwen3.8-flash")
         self.assertNotIn("unit-test-key", json.dumps(health))
         with patch.object(self.server, "crew_key", ""), patch("eva_service.build_opener") as opener:
             self.assertIs(self.call("/health")[1]["crew"], False)
             self.assertIsNone(self.call("/health")[1]["crew_model"])
+            self.assertIsNone(self.call("/health")[1]["slice_crew_model"])
             self.assertEqual(self.call("/crew", turn())[0], 503)
             opener.assert_not_called()
 
@@ -190,6 +192,41 @@ class CrewTests(unittest.TestCase):
                 del data["options"][action]
                 opener.return_value.open.return_value = completion(action, "")
                 self.assertEqual(self.call("/crew", data)[0], 503)
+
+    @patch("eva_service.build_opener")
+    def test_slice_actions_memory_and_blind_spots(self, opener):
+        readings = {"切片": True, "本站记忆": [{"at": "上一班", "observation": "负载曲线稳定", "action": "带载",
+                    "outcome": "通过", "unverified": "看不见夹口", "source": "instrument"}],
+                    "主路": "隔离", "插接检测触点": "常亮", "盖板": "闭合", "应用继电器": "reserved",
+                    "负载曲线": "空载", "母线余量": 1, "门电预留": False, "试电预留": True}
+        data = dict(turn(), observations=readings,
+                    options={"standby": "等待", "request": "申请试电", "load": "带载"})
+        opener.return_value.open.return_value = completion("load", "这一格我用来试。")
+        self.assertEqual(self.call("/crew", data), (200, {"action": "load", "line": "这一格我用来试。"}))
+        req, = opener.return_value.open.call_args.args
+        system, context = json.loads(req.data)["messages"]
+        self.assertIn(eva_service.SLICE_INSTRUCTIONS, system["content"])
+        self.assertIn("request 是打出试电申请信号，不用等借电", system["content"])
+        self.assertEqual(json.loads(req.data)["model"], "qwen3.8-flash")
+        self.assertEqual(json.loads(context["content"])["observations"], readings)
+
+        opener.return_value.open.return_value = completion("standby", "嗯" * 29)
+        self.assertEqual(self.call("/crew", data), (200, {"action": "standby", "line": ""}))
+
+    @patch("eva_service.build_opener")
+    def test_slice_rejects_cross_station_and_private_observations(self, opener):
+        base = dict(turn(), observations={"切片": True, "母线余量": 1}, options={"standby": "等待"})
+        for role, key, value in [
+            ("power", "氧量秒", 70), ("power", "系绳位置", "舱门未扣"),
+            ("control", "负载曲线", "稳定"), ("control", "主路", "隔离"),
+            ("power", "夹口深浅", "深插"), ("control", "垫片", "已压平"),
+        ]:
+            with self.subTest(role=role, key=key):
+                data = dict(base, role=role, observations={"切片": True, key: value})
+                self.assertEqual(self.call("/crew", data)[0], 400)
+        data = dict(base, observations={"切片": True, "本站记忆": [{"at": "本班", "observation": "x"}]})
+        self.assertEqual(self.call("/crew", data)[0], 400)
+        opener.assert_not_called()
 
     @patch("eva_service.build_opener")
     def test_rejects_private_and_cross_station_observations(self, opener):

@@ -82,6 +82,7 @@
             <div class="inspection-optic">
               <canvas id="inspection-image" width="828" height="528" aria-hidden="true"></canvas>
               <img id="inspection-detail-image" src="assets/pad-loose.jpg" alt="" hidden />
+              <div id="clamp-controls" hidden></div>
               <div id="inspection-ports" role="group" aria-label="接线箱端口">
                 <span id="bypass-label">备用入口</span>
                 <button type="button" data-port="A" aria-label="检查 A 口"><span>A</span></button>
@@ -103,6 +104,21 @@
           <span id="clock" class="sr-only">03:30</span>
           <div class="telemetry-meta"><span>PSI 101.3</span><span>LINK 98%</span></div>
           <div class="telemetry-sub"><span>TEMP −18°C</span><span>BAT 87%</span><span>NOMINAL</span></div>
+        </div>
+        <div id="slice-hud" hidden aria-label="切片状态">
+          <span>母线 <b id="slice-margin">1</b></span>
+          <span>门电 <b id="slice-door">预留</b></span>
+          <span>试电 <b id="slice-trial">空闲</b></span>
+          <span>先导 <i id="slice-pilot"></i></span>
+        </div>
+        <div id="slice-pause" hidden role="alertdialog" aria-modal="true" aria-labelledby="slice-pause-title">
+          <div>
+            <small>AI LINK PAUSED</small>
+            <h2 id="slice-pause-title">NPC 决策中断</h2>
+            <p id="slice-pause-reason">世界已暂停，氧量和设备进度保持不变。</p>
+            <button type="button" id="slice-resume">重试决策</button>
+            <button type="button" id="slice-quit">结束本班</button>
+          </div>
         </div>
         <div class="station-dock">
           <section id="channel" data-editing="false" aria-label="公共频道">

@@ -71,6 +71,7 @@ export class InspectionView {
     this.frame = document.getElementById("panel-frame");
     this.canvas = document.getElementById("inspection-image");
     this.detailImage = document.getElementById("inspection-detail-image");
+    this.clampControls = document.getElementById("clamp-controls");
     this.ports = document.getElementById("inspection-ports");
     this.closeButton = document.getElementById("inspection-close");
     this.back = document.getElementById("inspection-back");
@@ -125,6 +126,10 @@ export class InspectionView {
     this.paintPanel();
   }
 
+  setClampView(view) {
+    this.clampView = view;
+  }
+
   paintPanel() {
     if (!this.faultPort || !this.photo.naturalWidth) return;
     this.frame.width = this.photo.naturalWidth;
@@ -154,8 +159,9 @@ export class InspectionView {
     this.map.hidden = !target;
     if (target) {
       const clamp = target === "clamp";
+      const clampLabel = this.clampView ? "查看线夹与安全绳" : "查看线夹垫胶";
       this.hotspot.querySelector("span").textContent = clamp ? "线夹 ↗" : "HXB-4 ↗";
-      this.hotspot.setAttribute("aria-label", clamp ? "查看线夹垫胶" : "靠近查看 HXB-4 接线箱");
+      this.hotspot.setAttribute("aria-label", clamp ? clampLabel : "靠近查看 HXB-4 接线箱");
     } else if (focused) {
       document.getElementById("work").focus({ preventScroll: true });
     }
@@ -196,23 +202,27 @@ export class InspectionView {
   close() {
     if (!this.isOpen) return;
     this.endLean();
+    this.clampView?.cancelDrag();
     const returnFocus = this.target && this.panel.contains(document.activeElement);
     this.panel.hidden = true;
     this.map.hidden = !this.target;
     this.hotspot.setAttribute("aria-expanded", "false");
     this.port = null;
     this.detailImage.hidden = true;
+    this.clampControls.hidden = true;
     this.evidence.textContent = "";
     if (returnFocus) this.hotspot.focus({ preventScroll: true });
   }
 
   showClamp() {
-    this.title.textContent = "线夹垫胶";
-    this.evidence.textContent = "黄胶垫翘出夹口，夹扣还差一格，橙色电缆和压片之间留着缝。";
+    this.title.textContent = this.clampView ? "线夹与安全绳" : "线夹垫胶";
+    this.evidence.textContent = this.clampView ? "" : "黄胶垫翘出夹口，夹扣还差一格，橙色电缆和压片之间留着缝。";
     this.ports.hidden = true;
     this.back.hidden = true;
     this.detailImage.hidden = false;
+    this.clampControls.hidden = !this.clampView;
     this.leanButton.hidden = true;
+    this.clampView?.render();
     this.closeButton.focus({ preventScroll: true });
   }
 
@@ -225,6 +235,7 @@ export class InspectionView {
     this.ports.hidden = false;
     this.back.hidden = true;
     this.detailImage.hidden = true;
+    this.clampControls.hidden = true;
     this.leanButton.hidden = false;
     this.draw();
     (this.ports.querySelector('[data-port="' + focusPort + '"]') ||

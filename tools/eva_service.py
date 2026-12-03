@@ -13,6 +13,7 @@ import wave
 ROOT = Path(__file__).resolve().parents[1] / "out" / "eva-models"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 CREW_MODEL = "glm-5.3-flash"
+SLICE_MODEL = "qwen3.8-flash"
 CREW_ENDPOINT = "https://api.modelgo.com/v1/chat/completions"
 CREW_TIMEOUT = 14
 PERSONAS = {
@@ -27,6 +28,28 @@ STATION_ACTIONS = {
               "route", "unload"},
     "control": {"standby", "hold", "resume", "check", "ask_port", "verify", "test"},
 }
+SLICE_ACTIONS = {
+    "power": {"standby", "measure", "request", "load", "withdraw", "unload"},
+    "control": {"standby", "measure", "verify", "reserve", "lend", "recall", "open_door"},
+}
+SLICE_INSTRUCTIONS = (
+    "你通过设备动作参与《舱外接线》。仅根据本工位仪表、亲历记忆和注明来源的口述做决定。"
+    "先导亮只证明触点导通。盖板闭合才可接载，夹口和垫片的实际状态对舱内不可见。"
+    "申请和预留不扣电，试验通过、试验跳闸或应急开门时才消耗备电。"
+    "旧班经验可能过时，留意新读数有没有提供反证。"
+    "只输出一个 JSON 对象，action 必须是 options 中的键，line 为空或不超过28字的口语中文。"
+)
+SLICE_GOALS = {
+    "power": "你是洛克。你想交付一条能带载的线路，同时给外勤留退路。"
+             "request 是打出试电申请信号，不用等借电。load 才会占用一格备电。"
+             "负载下坠时主动 unload 能保住电，跳闸后 unload 能让林岚重新验零。"
+             "结合本班的先导变化与旧班的负载结果，选择继续测量、提出申请、接载或撤回。你看不到外勤氧量和回收扣。",
+    "control": "你是林岚。优先让周衡赶上回舱，其次恢复气闸。"
+               "你看不到负载曲线。可从余氧、回收扣、先导、盖板和申请继电器决定何时守住门电或 lend 给洛克。"
+               "洛克已申请、盖板闭合、先导导通且余氧还有返舱余地时，即使频道没人讲话也可以 lend。"
+               "现有空闲备电可以直接拨给试电，无须先预留给门。"
+               "外勤扣上门边回收扣后，可选择 open_door。主电已恢复用主电，余氧紧张且主电未恢复时用备电撤回。",
+}
 COMMON_READINGS = {"上次记住的读数": str, "已答应等待": bool, "外勤口述": str,
                    "工前通联": str, "周衡最近的线夹口述": str, "已交接的隔离支路": str,
                    "信任评级": str, "上一班旧账": str}
@@ -35,6 +58,13 @@ STATION_READINGS = {
               "上班的线夹": str, "上次操作开关": str, "手册残页": str, "保护复位": str, "母线余量": str},
     "control": {**COMMON_READINGS, "外侧电压表": str, "已验零": bool, "锁环旁路已接入": bool, "应急门电源": str,
                 "先导触点": str, "上次带载": str, "本次外勤放行": bool, "外侧故障总表": str},
+}
+SLICE_READINGS = {
+    "power": {"切片": bool, "本站记忆": list, "主路": str, "插接检测触点": str, "盖板": str,
+              "应用继电器": str, "负载曲线": str, "母线余量": int, "门电预留": bool, "试电许可": bool, "试电预留": bool},
+    "control": {"切片": bool, "本站记忆": list, "插接检测触点": str, "盖板": str, "外侧电压表": str,
+                "应急门电源": str, "氧量秒": int, "系绳位置": str, "门电预留": bool, "试电许可": bool, "试电预留": bool,
+                "门状态": str, "试电申请": bool},
 }
 SURVEY_INSTRUCTIONS = (
     "HXB-4 开工前，只有外勤在面板前能看见故障端口和焦痕。外勤口述是你在频道里听到的原话。"
@@ -122,20 +152,32 @@ def crew_turn(data):
     if not isinstance(role, str) or role not in PERSONAS or not isinstance(event, str) or not 0 < len(event) <= 400:
         raise ValueError("invalid station or event")
     options = data.get("options")
+    readings = data.get("observations")
+    is_slice = isinstance(readings, dict) and readings.get("切片") is True
+    actions = SLICE_ACTIONS[role] if is_slice else STATION_ACTIONS[role]
     if (not isinstance(options, dict) or "standby" not in options
-            or not options.keys() <= STATION_ACTIONS[role]
+            or not options.keys() <= actions
             or not all(isinstance(v, str) and 0 < len(v) <= 120 for v in options.values())):
         raise ValueError("invalid station options")
-    readings = data.get("observations")
     # Already-open clients used the control desk's spare-power label for the lock bypass.
     if role == "control" and isinstance(readings, dict) and "控制台有备用电" in readings and "锁环旁路已接入" not in readings:
         readings = dict(readings)
         readings["锁环旁路已接入"] = readings.pop("控制台有备用电")
-    allowed = STATION_READINGS[role]
+    allowed = SLICE_READINGS[role] if is_slice else STATION_READINGS[role]
     if (not isinstance(readings, dict) or not readings.keys() <= allowed.keys()
             or not all(isinstance(value, allowed[key]) and (not isinstance(value, str) or len(value) <= 180)
                        for key, value in readings.items())):
         raise ValueError("invalid station observations")
+    if is_slice:
+        memory = readings.get("本站记忆", [])
+        if len(memory) > 6:
+            raise ValueError("oversized station memory")
+        fields = {"at", "observation", "action", "outcome", "unverified", "source"}
+        for entry in memory:
+            if (not isinstance(entry, dict) or not entry.keys() <= fields
+                    or not all(isinstance(entry.get(key), str) and len(entry[key]) <= 180 for key in fields)
+                    or entry.get("source") not in {"instrument", "player", "peer"}):
+                raise ValueError("invalid station memory")
     channel = data.get("channel")
     if not isinstance(channel, list):
         raise ValueError("invalid radio log")
@@ -156,13 +198,15 @@ class NoCrewRedirects(HTTPRedirectHandler):
 
 def decide(role, context, api_key):
     survey = SURVEY_INSTRUCTIONS if "外勤口述" in context["observations"] else ""
+    slice_mode = context["observations"].get("切片") is True
     payload = {
-        "model": CREW_MODEL,
-        "messages": [{"role": "system", "content": PERSONAS[role] + survey + CREW_INSTRUCTIONS},
+        "model": SLICE_MODEL if slice_mode else CREW_MODEL,
+        "messages": [{"role": "system", "content": (SLICE_GOALS[role] + SLICE_INSTRUCTIONS if slice_mode
+                                                   else PERSONAS[role] + survey + CREW_INSTRUCTIONS)},
                      {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
-        "max_tokens": 220,
+        "max_tokens": 160 if slice_mode else 220,
     }
     request = Request(CREW_ENDPOINT, data=json.dumps(payload, ensure_ascii=False).encode(),
                       headers={"Content-Type": "application/json", "Authorization": "Bearer " + api_key})
@@ -186,7 +230,7 @@ def decide(role, context, api_key):
     if not isinstance(action, str) or action not in context["options"] or not isinstance(line, str):
         raise ValueError("invalid crew proposal")
     line = line.strip()
-    if len(line) > 64 or not line.isprintable():
+    if len(line) > (28 if slice_mode else 64) or not line.isprintable():
         line = ""
     normalized = line.rstrip("。！？，!?")
     if normalized in context["options"].values() or any(

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import webbrowser
 
 from eva_voices import VOICE_DIR, VOICES, voice
-from eva_service import ROOT, CREW_MODEL, crew_turn, decide, modelgo_api_key, transcribe, workers
+from eva_service import ROOT, CREW_MODEL, SLICE_MODEL, crew_turn, decide, modelgo_api_key, transcribe, workers
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 SPEECH = (ROOT / "speech/model.bin").exists() and importlib.util.find_spec("faster_whisper") is not None
@@ -49,6 +49,7 @@ class Web(SimpleHTTPRequestHandler):
             configured = bool(self.server.crew_key)
             return self.body(200, {"game": "eva-station", "crew": configured,
                                    "crew_model": CREW_MODEL if configured else None,
+                                   "slice_crew_model": SLICE_MODEL if configured else None,
                                    "speech": SPEECH, "tts": TTS})
         if path.endswith(".mp4"):
             target = Path(self.translate_path(path))

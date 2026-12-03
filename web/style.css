@@ -2884,3 +2884,284 @@ kbd {
     transition: none;
   }
 }
+
+#game[data-slice] .phase-rail {
+  display: none;
+}
+
+#game[data-slice] #inspection-view {
+  width: min(430px, 100%);
+}
+
+#game[data-slice] #inspection-evidence:empty {
+  display: none;
+}
+
+#clamp-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  color: var(--paper);
+  font: 10px/1.3 "PingFang SC", sans-serif;
+}
+
+#clamp-controls button,
+#clamp-controls .clamp-slot {
+  position: absolute;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid #f3c987a6;
+  border-radius: 2px;
+  color: #ffe0a8;
+  background: #11191ce8;
+  box-shadow: 0 3px 12px #0008;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+}
+
+#clamp-controls button:hover:enabled,
+#clamp-controls .clamp-slot:hover:not(.disabled),
+#clamp-controls .clamp-slot:focus-visible {
+  color: #11170f;
+  background: #ffd08b;
+  outline: 0;
+}
+
+#clamp-controls button:disabled,
+#clamp-controls .clamp-slot.disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.clamp-status {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 7px;
+  color: #d9e2df;
+  background: #0b1316db;
+  border-left: 2px solid #82918e;
+  pointer-events: none;
+}
+
+.clamp-lamp b {
+  color: #82918e;
+  font-weight: 600;
+}
+
+.clamp-lamp.on b {
+  color: #ffd08b;
+}
+
+#clamp-controls.slipping #clamp-cable {
+  color: #fff1d2;
+  border-color: #ff815c;
+  animation: clamp-slip 480ms ease-in-out infinite alternate;
+}
+
+#clamp-controls.slipping .clamp-status,
+#clamp-controls.tripped .clamp-status {
+  border-left-color: #ff815c;
+  color: #ffd2bf;
+}
+
+#clamp-controls.tripped .clamp-lamp b {
+  color: #ff815c;
+  animation: clamp-fault 220ms steps(2, end) infinite;
+}
+
+@keyframes clamp-slip {
+  from { transform: translate(0, 0); }
+  to { transform: translate(5px, 3px); }
+}
+
+@keyframes clamp-fault {
+  50% { opacity: 0.25; }
+}
+
+.clamp-slot {
+  width: 58px;
+  transform: translate(-50%, -50%);
+  border-style: dashed !important;
+  text-align: center;
+}
+
+.clamp-slot[data-placement="shallow"] { left: 44%; top: 42%; }
+.clamp-slot[data-placement="deep"] { left: 63%; top: 57%; }
+.clamp-slot.selected {
+  color: #11170f;
+  background: #ffd08b;
+  border-style: solid !important;
+}
+
+#clamp-controls.dragging .clamp-slot {
+  color: #fff0c9;
+  background: #6d4a1ddb;
+  border-color: #ffd08b;
+}
+
+#clamp-controls.dragging .clamp-slot.aimed {
+  background: #ffd08b;
+  color: #11170f;
+}
+
+#clamp-cable { left: 10%; top: 66%; }
+#clamp-controls.dragging #clamp-cable { z-index: 1; }
+#clamp-pad { left: 9%; top: 24%; }
+#clamp-hand { left: 38%; top: 79%; }
+#clamp-cover { right: 6%; top: 16%; }
+
+.clamp-tether {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  display: grid;
+  gap: 3px;
+  justify-items: end;
+  pointer-events: none;
+}
+
+.clamp-tether span {
+  color: #b9c6c2;
+  font: 7px/1 var(--mono);
+  letter-spacing: 0.12em;
+}
+
+#clamp-controls .clamp-tether button {
+  position: static;
+  min-height: 32px;
+  font-size: 10px;
+}
+
+#slice-hud {
+  position: absolute;
+  top: 16%;
+  right: 4vw;
+  z-index: 7;
+  display: flex;
+  gap: 1px;
+  color: var(--muted);
+  background: #0b1215e8;
+  border: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+
+#slice-hud span {
+  min-width: 62px;
+  padding: 7px 9px;
+  border-right: 1px solid var(--line);
+  font: 8px/1.3 var(--mono);
+  letter-spacing: 0.08em;
+}
+
+#slice-hud span:last-child { border-right: 0; }
+
+#slice-hud b {
+  display: block;
+  margin-top: 3px;
+  color: var(--paper);
+  font-size: 12px;
+}
+
+#slice-pilot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #56615e;
+}
+
+#slice-pilot.on {
+  background: var(--amber);
+  box-shadow: 0 0 9px #ffbe6c;
+}
+
+#slice-pause {
+  position: absolute;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #05090bd9;
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+#slice-pause > div {
+  width: min(390px, 100%);
+  padding: 24px;
+  border: 1px solid #d87955;
+  background: #11191c;
+  box-shadow: 0 20px 80px #000a;
+}
+
+#slice-pause small {
+  color: #ff9b76;
+  font: 8px/1 var(--mono);
+  letter-spacing: 0.16em;
+}
+
+#slice-pause h2 {
+  margin: 10px 0 8px;
+  color: var(--paper);
+  font-size: 24px;
+}
+
+#slice-pause p {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+#slice-resume {
+  min-height: 42px;
+  padding: 0 18px;
+  border: 0;
+  color: var(--ink);
+  background: var(--amber);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+#slice-quit {
+  min-height: 42px;
+  margin-left: 6px;
+  padding: 0 12px;
+  color: var(--paper);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  #slice-hud {
+    top: 13%;
+    right: 16px;
+    left: 16px;
+    justify-content: center;
+  }
+
+  #slice-hud span {
+    min-width: 0;
+    flex: 1;
+    padding: 5px 6px;
+    text-align: center;
+  }
+
+  #clamp-controls button,
+  #clamp-controls .clamp-slot {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 9px;
+  }
+
+  .clamp-slot { width: 50px; }
+}
