@@ -18,6 +18,7 @@ test("both hear a split order; releasing only power later completes isolation an
   assert.ok(heard.every((turn) => !("hold" in turn.options) && !("resume" in turn.options)));
 
   say("我看清了，B 口有焦痕。");
+  say("烟垢拖到环外。");
   await advance(3500);
   assert.deepEqual(attempts, []);
   say("洛克，可以继续。");
@@ -82,6 +83,7 @@ test("a newer explicit stop wins over a delayed interpretation of a resume", asy
   }, "B");
   run.say("洛克，先别拉闸。");
   run.say("B口护圈有焦痕。");
+  run.say("烟垢拖到环外。");
   run.say("洛克，现在交给你了。");
   await run.advance(700);
   assert.ok(finish);
@@ -121,6 +123,7 @@ test("asking for a meter reading cannot energize the load", async (t) => {
 test("an ordinary port report cannot make the model promise an indefinite pause", async (t) => {
   const run = mission(t, turn => turn.options.hold ? { action: "hold", line: "" } : silent(turn), "B");
   run.say("B口护圈有焦痕。");
+  run.say("烟垢拖到环外。");
   await run.advance(4000);
   assert.equal(run.crew.station.power.hold, false);
   assert.equal(run.game.zeroVerified, true);
@@ -144,6 +147,7 @@ test("warning that the hand went back into the box cancels a pending test", asyn
 test("repeating an unchanged report does not restart a moving switch", async (t) => {
   const run = mission(t, silent, "B");
   run.say("B口护圈有焦痕。");
+  run.say("烟垢拖到环外。");
   await run.advance(400);
   const switching = run.crew.station.power.job;
   assert.equal(switching.action, "isolate_B");
@@ -157,6 +161,7 @@ test("repeating an unchanged report does not restart a moving switch", async (t)
 test("asking for acknowledgement after a stop still interrupts the moving switch", async (t) => {
   const run = mission(t, silent, "C");
   run.say("C口烧了。");
+  run.say("烟垢拖到环外。");
   await run.advance(200);
   assert.equal(run.crew.station.power.job?.action, "isolate_C");
   run.say("洛克，先别拉闸，收到了吗？");

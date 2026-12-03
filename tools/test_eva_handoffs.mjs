@@ -105,6 +105,7 @@ test("each exterior action has a separate onboard prerequisite", (t) => {
   crew.complete(power, "isolate_A");
   assert.equal(game.isolated, false);
   say("A 口有焦痕。");
+  say("烟垢拖到环外。");
   crew.complete(power, "isolate_A");
   assert.equal(can(control, "verify"), true);
   game.seated = true;
@@ -169,7 +170,8 @@ test("operators can skip chatter while reporting each confirmed handoff without 
     ["control", "复测零伏了。周衡，可以重新固定。"],
     ["control", "电流稳住了。看门顶上，灯回来了。"],
   ]);
-  assert.ok(calls.filter((call) => call.role !== "player").every((call) => call.handoff));
+  assert.ok(calls.filter((call) => call.role !== "player")
+    .every((call) => call.handoff || /母线|应急电只够/.test(call.text)));
   assert.equal(turns[1].channel.at(-1).text, calls[0].text);
   assert.ok(turns.at(-1).event.includes("复测零伏"));
   assert.ok(policies.every((label) => label === "glm-5.3-flash"));
@@ -181,6 +183,7 @@ test("both hear named orders but only the addressee stops or resumes its active 
     line: turn.role === "power" && turn.event.includes("别拉") ? "手挪开了，你来叫我。" : "",
   }), "B");
   say("我看到了，是 B 口。");
+  say("烟垢拖到环外。");
   await advance(150);
   assert.equal(crew.station.power.job.action, "isolate_B");
   say("洛克，先别拉闸。");
@@ -236,7 +239,7 @@ test("a peer's work chatter and the local meter edge share one turn", async (t) 
   assert.match(turn.event, /同伴频道/);
   assert.match(turn.event, /负载突然跳变/);
   assert.ok(turn.channel.some((line) => line.text.includes("卡手套")));
-  assert.deepEqual(calls.filter((line) => !line.handoff).map((line) => line.text), ["这扳手又卡手套。", "下班记得换一把。"]);
+  assert.deepEqual(calls.filter((line) => !line.handoff && !/母线|应急电只够/.test(line.text)).map((line) => line.text), ["这扳手又卡手套。", "下班记得换一把。"]);
 });
 
 test("an unaddressed aside during unloading can get one spontaneous reply while the player waits", async (t) => {
@@ -249,7 +252,7 @@ test("an unaddressed aside during unloading can get one spontaneous reply while 
   crew.heard("可以试电。");
   await advance(22000);
   assert.equal(game.unloaded, true);
-  const chatter = calls.filter((line) => !line.handoff);
+  const chatter = calls.filter((line) => !line.handoff && !/母线|应急电只够/.test(line.text));
   assert.deepEqual(chatter.map((line) => line.role), ["power", "control"]);
   assert.equal(chatter[1].reply, true);
   assert.ok(turns.some((item) => item.event.includes("上班垫的那块胶")));
@@ -318,6 +321,7 @@ test("a promised reading and the clearance arrive together after the instrument 
     radio.line(role, text, true);
   });
   say("B口下缘有焦痕。");
+  say("烟垢拖到环外。");
   await advance(1000);
   assert.equal(game.isolated, false);
   assert.deepEqual(receipts, []);
@@ -431,12 +435,14 @@ test("rules recover from ambiguity, a wrong trip and a correction in the same wo
   await advance(3000);
   assert.deepEqual(attempts, []);
   say("我看清了，就是这个口。");
+  say("烟垢拖到环外。");
   await advance(8000);
   assert.deepEqual(attempts, ["C"]);
   assert.equal(game.phase, "survey");
   assert.equal(game.panel.lastTrip, "C");
   assert.ok(calls.some((call) => call.role === "control" && /还挂着故障/.test(call.text)));
   say("不是Ｃ，是Ｂ，下面那个原来是好的。");
+  say("烟垢拖到环外。");
   await advance(5000);
   assert.deepEqual(attempts, ["C", "B"]);
   assert.equal(game.phase, "eva");
@@ -454,7 +460,7 @@ test("the same uncertain public report leaves both operators independent; disagr
   await advance(20000);
   assert.deepEqual(attempts, []);
   assert.deepEqual(turns.map((turn) => turn.role), ["power", "control", "control"]);
-  assert.ok(turns.every((turn) => turn.observations.外勤口述 === "好像是 B，可能是 C。"));
+  assert.ok(turns.every((turn) => turn.observations.外勤口述.startsWith("好像是 B，可能是 C。")));
   assert.ok("isolate_B" in turns[0].options && "isolate_C" in turns[0].options);
   assert.ok(!("isolate_A" in turns[0].options));
   assert.ok(!Object.keys(turns[1].options).some((key) => key.startsWith("isolate")));
@@ -471,6 +477,7 @@ test("a trusted mistaken report trips only its named branch; each station gets i
   }, "B");
   crew.startSurvey();
   say("可能是 A 或 C。");
+  say("A口烟垢拖到环外。");
   await advance(8000);
   assert.deepEqual(attempts, ["A"]);
   assert.equal(game.isolated, false);
@@ -478,10 +485,11 @@ test("a trusted mistaken report trips only its named branch; each station gets i
   const controlTrip = turns.find((turn) => turn.event.includes("仍然非零"));
   assert.match(powerTrip.observations.上次操作开关, /A 路保护跳闸/);
   assert.match(controlTrip.observations.外侧故障总表, /非零/);
-  assert.deepEqual(Object.keys(controlTrip.observations).sort(), ["外勤口述", "外侧故障总表", "上次记住的读数", "已答应等待"].sort());
-  assert.deepEqual(Object.keys(powerTrip.observations).sort(), ["外勤口述", "上次操作开关", "上次记住的读数", "已答应等待"].sort());
+  assert.deepEqual(Object.keys(controlTrip.observations).sort(), ["外勤口述", "外侧故障总表", "上次记住的读数", "已答应等待", "信任评级", "上一班旧账"].sort());
+  assert.deepEqual(Object.keys(powerTrip.observations).sort(), ["外勤口述", "上次操作开关", "上次记住的读数", "已答应等待", "手册残页", "母线余量", "信任评级", "上一班旧账"].sort());
   assert.ok(turns.every((turn) => !JSON.stringify(turn).includes("B")));
   say("更正，异常的是中间那只。");
+  say("烟垢拖到环外。");
   await advance(6000);
   assert.deepEqual(attempts, ["A", "B"]);
   assert.equal(game.zeroVerified, true);
@@ -498,12 +506,15 @@ test("a correction replaces an in-flight proposal immediately, and invalidates w
   }, "C");
   crew.startSurvey();
   say("是 A。");
+  say("烟垢拖到环外。");
   await advance(100);
   say("不是 A，是 B。");
+  say("烟垢拖到环外。");
   assert.equal(signal.aborted, true);
   await advance(3000);
   assert.equal(crew.station.power.job.action, "isolate_B");
   say("我看错了，下面那路才对。");
+  say("烟垢拖到环外。");
   assert.equal(crew.station.power.job, null);
   await advance(4000);
   assert.equal(game.phase, "eva");
@@ -518,6 +529,7 @@ test("a withdrawn or negated report removes previous candidate switches, includi
   const { crew, attempts, turns, say, advance } = mission(t, silent, "B");
   crew.startSurvey();
   say("C 口。");
+  say("烟垢拖到环外。");
   await advance(400);
   say("洛克，先别动。");
   say("我没看清。");
@@ -538,6 +550,7 @@ test("a withdrawn or negated report removes previous candidate switches, includi
   await advance(2000);
   assert.deepEqual(attempts, []);
   say("别拉 A，拉Ｂ。");
+  say("烟垢拖到环外。");
   await advance(4000);
   assert.deepEqual(attempts, ["B"]);
 });
@@ -561,6 +574,7 @@ test("checking a report returns one instrument reading per station for a fresh, 
   }, "C");
   crew.startSurvey();
   say("我看清楚了，C 口有焦痕。");
+  say("烟垢拖到环外。");
   await advance(1000);
   assert.deepEqual(attempts, []);
   await advance(12000);

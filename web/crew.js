@@ -7,6 +7,20 @@ const duties = {
   test: "执行带载测试",
   unload: "卸掉测试支路负载并复核",
 };
+const resetMs = (game) => Math.max(0, (game.resetUntil || 0) - Date.now());
+const marginWords = (n) => n >= 3 ? "还剩三格" : n === 2 ? "还剩两格" : n === 1 ? "最后一格" : "见底";
+const trustWords = (t) => t >= 0.7 ? "可靠" : t >= 0.3 ? "一般" : "存疑";
+
+function readLedger(mode) {
+  try {
+    const raw = JSON.parse(localStorage.getItem("dsd-ledger-" + mode) || "null");
+    if (raw && typeof raw.shifts === "number") return raw;
+  } catch { /* private mode or corrupt entry */ }
+  return { shifts: 0, cleanRuns: 0, hotWorks: 0, wrongCalls: 0 };
+}
+function writeLedger(mode, ledger) {
+  try { localStorage.setItem("dsd-ledger-" + mode, JSON.stringify(ledger)); } catch { /* ignore */ }
+}
 const pauseOrder = /先别|先別|(?:别|不要|不许)(?:再)?(?:送电|通电|上电|带载|上负载|试|测|动|碰|拉|合|接|开|卸|切|隔离|继续|恢复)|別測|等我|等等|等一下|等一等|等会|暂停|暫停|停一下|停手|先停/;
 const question = /[?？]|吗|么|嘛|是否|能不能|是不是|有没有/;
 const acknowledgement = /[，,。.!！；;]\s*(?:你们?)?(?:听到|听见|听清(?:楚)?|收到|明白)(?:了)?(?:吗|没有|没|[？?])[？?。！!]*$/;
@@ -35,6 +49,35 @@ const bareTail = /^(?:[那这][个只路口])?(?:才对|才是|没错|就是它|
 const punctuation = /[,，。.!！?？；;：:·\n]/;
 const namedPort = String.raw`(?<![A-Z])[ABC](?![A-Z])(?:\s*(?:号口?|支路|端口|接口|插口|口|路))?`;
 const portGroup = new RegExp(namedPort + "(?:\\s*(?:[、/和与及]|还是|或者?)\\s*" + namedPort + ")*", "g");
+const batchNames = { "Ⅰ": "Ⅰ", "Ⅱ": "Ⅱ", "Ⅲ": "Ⅲ", "Ⅳ": "Ⅳ", I: "Ⅰ", II: "Ⅱ", III: "Ⅲ", IV: "Ⅳ",
+  一: "Ⅰ", 二: "Ⅱ", 三: "Ⅲ", 四: "Ⅳ", 两: "Ⅱ", 幺: "Ⅰ" };
+const stampGroup = /([ⅠⅡⅢⅣ]|IV|III|II|I|[一二三四两幺])\s*(?:批|号批|道杠|道横)?\s*[-—－·]\s*([0-9一二三四五六七八九幺两]+)/g;
+const serialNames = { 一: 1, 二: 2, 两: 2, 幺: 1, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const sootFresh = /拖尾|拖到|甩到|拖出|甩出|环外.{0,4}(?:黑|焦|烟|垢)|(?:黑|焦|烟|垢).{0,4}环外|漆面.{0,4}(?:黑|焦|烟)|烟垢.{0,6}(?:外|甩|拖)/;
+const sootOld = /环内|烟垢均匀|垢均匀|变色均匀|没有拖尾|没拖尾|旧痕|旧疤|返修|老痕|陈痕/;
+
+function parseMarks(words, ports) {
+  const text = portNames(words);
+  const stamps = [], soot = [];
+  const matches = [...text.matchAll(stampGroup)];
+  for (const [index, match] of matches.entries()) {
+    const batch = batchNames[match[1]];
+    const serial = serialNames[match[2]] || Number(match[2]);
+    if (!batch || !serial) continue;
+    const before = text.slice(matches[index - 1] ? matches[index - 1].index + matches[index - 1][0].length : 0, match.index);
+    const after = text.slice(match.index + match[0].length, matches[index + 1]?.index);
+    const near = [...(before.match(/[ABC]/g) || []), ...(after.match(/[ABC]/g) || [])];
+    const port = near.at(-1) || (ports.length === 1 ? ports[0] : null);
+    stamps.push({ port, batch, serial });
+  }
+  for (const part of text.split(punctuation)) {
+    if (!part.trim()) continue;
+    const port = (part.match(/[ABC]/g) || []).at(-1) || (ports.length === 1 ? ports[0] : null);
+    if (sootFresh.test(part)) soot.push({ port, kind: "fresh" });
+    else if (sootOld.test(part)) soot.push({ port, kind: "old" });
+  }
+  return { stamps, soot };
+}
 
 function portNames(words) {
   return words.normalize("NFKC").toUpperCase()
@@ -63,6 +106,7 @@ function identifiesPort(before, after, onlyGroup) {
   if (order && !negative.test(lead.slice(0, order.index))) return true;
   if (orderAfterPort.test(tail)) return true;
   if (reportsFault(tail) || (reportsFault(lead) && /(?:的|在|是|为|位于)\s*$/.test(lead))) return true;
+  if (/(?:钢印|烟垢|焦痕|拖尾|环外|环内)/.test(tail) && /(?:是|在|报|选|看)\s*$/.test(lead)) return true;
   // A bare letter is a useful answer to “哪个口？”. Adding a description
   // makes it an observation that needs its own positive evidence.
   const parts = tail.split(punctuation).map((part) => part.trim()).filter(Boolean);
@@ -93,6 +137,16 @@ function publicClaim(words, previous) {
     }
   }
   let quote = words;
+  const named = matches.flatMap((match) => match[0].match(/[ABC]/g));
+  const marks = parseMarks(text, previous?.ports || []);
+  const withdrew = (text.match(faultSign) || normalAppearance.test(text)) && !reportsFault(text);
+  if (!withdrew && !correction && (marks.stamps.length || marks.soot.length) &&
+      previous?.ports.length && (!matches.length || named.every((port) => previous.ports.includes(port)))) {
+    // Evidence can arrive in its own sentence after the port report.
+    return { ...previous, quote: (previous.quote + "／" + words).slice(-180),
+      stamps: [...(previous.stamps || []), ...marks.stamps],
+      soot: [...(previous.soot || []), ...marks.soot] };
+  }
   if (matches.length && !correction && !ports.size && previous?.ports.length) {
     // A normal reading excludes only the ports it names. Other active reports
     // and their pending switch operations remain valid.
@@ -112,7 +166,8 @@ function publicClaim(words, previous) {
       }
     }
   }
-  return { quote: quote.slice(-180), ports: [...ports], tentative: uncertain.test(text) || question.test(text) };
+  return { quote: quote.slice(-180), ports: [...ports], tentative: uncertain.test(text) || question.test(text),
+    ...parseMarks(text, [...ports]) };
 }
 
 function grantsWork(words) {
@@ -167,11 +222,20 @@ export class Crew {
     this.clampStoryTold = false;
     this.channelBusy = false;
     this.channelBusyAt = 0;
+    this.askedMarks = new Set();
+    this.occluded = false;
+    this.shiftWrong = 0;
+    this.shiftHot = 0;
+    this.correctedOnce = false;
     this.pokeTimer = null;
     this.lastPlayerAt = 0;
     this.lastAskAt = 0;
     this.lastPokeAt = 0;
     this.station = {};
+    const ledger = readLedger(game.hard ? "hard" : "normal");
+    this.ledger = ledger;
+    const seedTrust = Math.min(0.6, Math.max(0.4,
+      0.5 + (ledger.cleanRuns >= 2 ? 0.1 : 0) - (ledger.hotWorks + ledger.wrongCalls > 0 ? 0.1 : 0)));
     for (const role of Object.keys(names)) {
       this.station[role] = {
         role,
@@ -181,6 +245,9 @@ export class Crew {
         job: null,
         reviewedClaim: null,
         hold: false,
+        trust: seedTrust,
+        lastWrong: "",
+        needSecond: false,
         reading: role === "power" ? "上班时备用支路正常，本班尚未复测" : "尚未取样",
       };
     }
@@ -230,6 +297,8 @@ export class Crew {
   }
   startPreflight() {
     if (!this.running || this.game.phase !== "guide" || this.station.power.job) return;
+    if (this.ledger.shifts && (this.ledger.wrongCalls || this.ledger.hotWorks))
+      this.radio.line("power", this.ledger.hotWorks ? "上一班你带电蛮干过，这班我盯着表。" : "上一班切错过口，这班报数报准点。", true);
     this.startJob(this.station.power, "check", { preflight: true, report: true });
   }
   canRequestTest() {
@@ -260,6 +329,7 @@ export class Crew {
   startSurvey() {
     if (!this.running || this.game.phase !== "survey" || this.surveyStarted) return;
     this.surveyStarted = true;
+    this.askedMarks.clear();
     this.clearTurns();
     const arrived = Date.now();
     this.lastPlayerAt = arrived;
@@ -313,6 +383,21 @@ export class Crew {
   noteActivity() {
     if (this.running) this.lastPlayerAt = Date.now();
   }
+  occlude() {
+    if (!this.running || this.occluded) return;
+    this.occluded = true;
+    for (const s of Object.values(this.station)) {
+      clearTimeout(s.job?.timer);
+      s.job = null;
+      s.pending.delete("station");
+    }
+  }
+  unocclude() {
+    if (!this.occluded) return;
+    this.occluded = false;
+    for (const s of Object.values(this.station))
+      this.wake(s.role, "外勤直起身，先导触点读数恢复。", 150);
+  }
   wake(role, event, delay = 100, source = "station") {
     if (!this.running) return;
     const s = this.station[role];
@@ -351,11 +436,15 @@ export class Crew {
     if (!this.running) return;
     this.lastPlayerAt = Date.now();
     const claim = this.game.phase === "survey" && publicClaim(words, this.claim);
+    if (claim && /更正|纠正|改口|看错|说错|报错/.test(words)) this.correctedOnce = true;
     if (claim) {
       const previous = this.claim;
       if (previous && previous.tentative === claim.tentative && previous.ports.length === claim.ports.length &&
           claim.ports.every(port => previous.ports.includes(port))) {
         previous.quote = claim.quote;
+        previous.stamps = [...(previous.stamps || []), ...(claim.stamps || [])];
+        previous.soot = [...(previous.soot || []), ...(claim.soot || [])];
+        if (claim.stamps?.length || claim.soot?.length) this.clearTurns();
       } else {
         // Only a change in the evidence invalidates a pending switch decision.
         this.claim = claim;
@@ -380,7 +469,15 @@ export class Crew {
       if (order && !question.test(order)) {
         if (directRelease && s.role === "control") {
           this.setHold(s, false);
-          if (!this.station.power.hold) this.testCleared = true;
+          if (!this.station.power.hold) {
+            if (s.trust < 0.3 && !s.needSecond) {
+              s.needSecond = true;
+              this.radio.line("control", "再说一遍，手撤了？我盯两遍才敢合。", true);
+            } else {
+              s.needSecond = false;
+              this.testCleared = true;
+            }
+          }
         } else if (grantsWork(order) && !pauseOrder.test(order.replace(/别等我|不用等我?/g, "")))
           this.setHold(s, false);
         else if (pauseOrder.test(order)) {
@@ -397,7 +494,7 @@ export class Crew {
   }
   duty(s) {
     const f = this.game;
-    if (f.phase !== "eva" || f.powered || s.hold) return null;
+    if (f.phase !== "eva" || f.powered || s.hold || this.occluded) return null;
     if (s.role === "power") {
       if (f.zeroVerified && f.seated && !f.routed) return "route";
       if (f.fault && !f.unloaded) return "unload";
@@ -424,8 +521,11 @@ export class Crew {
         opts.check = "查看自己的仪表，仪表不能识别外部端口";
       if (!this.portAsked) opts.ask_port = "请外勤确认端口字母或重新查看";
       if (s.role === "power") {
-        for (const port of this.claim?.ports || [])
-          opts["isolate_" + port] = "相信外勤的口述，操作 " + port + " 路隔离开关";
+        if (this.claim?.ports.length && !this.markEvidence(this.claim))
+          opts.ask_mark = "对照手册残页，问外勤钢印批次或烟垢走向";
+        if (!resetMs(this.game))
+          for (const port of this.evidencePorts(this.claim || { ports: [] }))
+            opts["isolate_" + port] = "相信外勤的口述，操作 " + port + " 路隔离开关";
       }
       return opts;
     }
@@ -434,9 +534,59 @@ export class Crew {
     if (duty) opts[duty] = duties[duty];
     return opts;
   }
+  evidencePorts(claim) {
+    const ev = this.markEvidence(claim);
+    if (ev && ev.fresh.length === 1 && claim.ports.includes(ev.fresh[0])) return [ev.fresh[0]];
+    return claim.ports;
+  }
+  bumpTrust(role, delta, reason) {
+    const s = this.station[role];
+    s.trust = Math.min(1, Math.max(0, s.trust + delta));
+    if (delta < 0 && reason) s.lastWrong = reason;
+  }
+  settleLedger(result) {
+    const l = this.ledger;
+    l.shifts += 1;
+    if ((result === "success" || result === "narrow") && !this.shiftWrong && !this.shiftHot)
+      l.cleanRuns += 1;
+    else l.cleanRuns = 0;
+    writeLedger(this.game.hard ? "hard" : "normal", l);
+  }
+  drainMargin(cause) {
+    const f = this.game;
+    if (typeof f.margin !== "number") return;
+    f.margin = Math.max(0, f.margin - 1);
+    const left = f.margin;
+    if (cause === "trip")
+      this.radio.line("power", left ? "母线又掉一格，" + marginWords(left) + "，悠着点。" : "母线见底了。再跳一次，应急门就开不了了。", true);
+    else if (cause === "hot")
+      this.radio.line("power", left ? "蛮干烧掉一格，" + marginWords(left) + "。你手套不要了？" : "母线见底了。再蛮干一次，门就开不了了。", true);
+    else
+      this.radio.line("power", left ? "闪断把母线烧掉一格，" + marginWords(left) + "。" : "母线见底了。林岚，应急门那边你盯紧。", true);
+    if (left === 0)
+      this.radio.line("control", "再跳一次，应急门就开不了了。周衡，别蛮干。", true);
+    else if (left === 1)
+      this.radio.line("control", "应急电只够勉强开一次门了。", true);
+  }
+  markEvidence(claim) {
+    const panel = this.game.panel;
+    if (!panel?.manualBatch || !claim?.ports.length) return null;
+    const ports = claim.ports;
+    const stamps = (claim.stamps || []).filter((m) => !m.port || ports.includes(m.port));
+    const soot = (claim.soot || []).filter((m) => !m.port || ports.includes(m.port));
+    const fresh = ports.filter((p) =>
+      soot.some((m) => m.kind === "fresh" && (!m.port || m.port === p)) ||
+      stamps.some((m) => m.batch !== panel.manualBatch && (!m.port || m.port === p)));
+    const old = ports.filter((p) =>
+      soot.some((m) => m.kind === "old" && (!m.port || m.port === p)) ||
+      stamps.some((m) => m.batch === panel.manualBatch && (!m.port || m.port === p)));
+    return { fresh, old, any: stamps.length > 0 || soot.length > 0 };
+  }
   observations(s) {
     const f = this.game;
-    const memory = { 上次记住的读数: s.reading, 已答应等待: s.hold };
+    const memory = { 上次记住的读数: s.reading, 已答应等待: s.hold,
+      信任评级: trustWords(s.trust),
+      上一班旧账: this.ledger.shifts ? "上一班" + (this.ledger.wrongCalls ? "切错过口" : "没出过错") + (this.ledger.hotWorks ? "，还带电蛮干过" : "") : "头一班搭伙" };
     if (s.role === "power" && this.remembersClamp)
       memory.上班的线夹 = "我上一班给外面的线夹垫过胶，当时只试了空载。本班看不到夹口。";
     if (this.lastPadReport) memory.周衡最近的线夹口述 = this.lastPadReport;
@@ -449,6 +599,13 @@ export class Crew {
       const local = s.role === "power"
         ? { 上次操作开关: f.panel.lastTrip ? f.panel.lastTrip + " 路保护跳闸，开关已弹回" : "尚未操作" }
         : { 外侧故障总表: f.panel.lastTrip ? "非零，开关动作后故障仍未消除" : "非零，故障未消除" };
+      if (s.role === "power") {
+        if (f.panel.manualBatch)
+          local.手册残页 = f.panel.manualBatch + " 批上一班返修过，变色可能是旧痕；新焦痕的烟垢会拖到环外漆面。";
+        const wait = resetMs(f);
+        if (wait > 0) local.保护复位 = "还需约 " + Math.ceil(wait / 1000) + " 秒，期间隔离开关合不上";
+        if (typeof f.margin === "number") local.母线余量 = marginWords(f.margin);
+      }
       return { ...local, ...memory, 外勤口述: this.claim?.quote || "尚未收到端口报告" };
     }
     const meter =
@@ -458,14 +615,17 @@ export class Crew {
             插接检测触点: f.seated ? "闭合" : "开路",
             测试支路: f.unloaded ? "已卸载" : f.fault ? "负载跳变，待卸载" : "无负载",
             备用支路: f.routed ? "已接入" : "未接入",
+            母线余量: typeof f.margin === "number" ? marginWords(f.margin) : "未知",
           }
         : {
             外侧电压表: f.zeroVerified ? "实测零伏" : f.fault && !f.unloaded ? "测试负载待卸" : f.isolated ? "可复核" : "有电",
             已验零: !!f.zeroVerified,
             锁环旁路已接入: !!f.routed,
-            先导触点: f.locked ? "导通" : "开路",
+            先导触点: this.occluded ? "被外勤身体遮挡" : f.locked ? "导通" : "开路",
             上次带载: f.powered ? "通过" : f.fault ? "间歇断开" : "尚未测试",
             本次外勤放行: this.testCleared,
+            应急门电源: typeof f.margin !== "number" ? "仅够开门一次"
+              : f.margin >= 2 ? "充足" : f.margin === 1 ? "勉强够一次" : "门机可能带不动",
           };
     // Successful isolation was announced over the common channel at the switch.
     if (f.isolatedPort) memory.已交接的隔离支路 = f.isolatedPort;
@@ -520,6 +680,9 @@ export class Crew {
     s.turn = null;
     if (!this.running) return;
     if (this.game.phase !== phase || (controller.signal.aborted && controller.signal.reason?.name !== "TimeoutError")) {
+      // A superseding turn must not swallow the events this turn never answered.
+      for (const [source, text] of events)
+        if (!s.pending.has(source)) s.pending.set(source, text);
       this.schedule(s);
       return;
     }
@@ -545,11 +708,54 @@ export class Crew {
           (s.role === "control" || player.includes(names[s.role])))
         line = phase === "guide" ? "先按腕机发个回波，控制台得确认你的工号。" : "回波收到了，周衡，转向右手边的接线箱。";
     }
-    if (survey && !modeled && !s.hold) {
-      const claim = this.claim;
-      if (s.role === "power" && claim?.ports.length === 1 && !claim.tentative)
-        action = "isolate_" + claim.ports[0];
-      else if (opts.ask_port && ((s.role === "power" && (events.has("silence") || (order && !report))) ||
+    if (survey && s.role === "power" && !s.hold && action.startsWith("isolate_")) {
+      // The evidence gate binds modeled proposals too: options alone are not custody.
+      const ev = this.markEvidence(this.claim);
+      const port = action.slice("isolate_".length);
+      if (s.trust < 0.3 && !this.askedMarks.has("low:" + this.claim.ports.join(""))) {
+        this.askedMarks.add("low:" + this.claim.ports.join(""));
+        action = "ask_mark";
+        line = (s.lastWrong ? "上把" + s.lastWrong + "，这班我要看两遍才动手。" : "这班我要看两遍才动手。") + "贴近再报一次钢印和烟垢。";
+      } else if (this.claim.ports.length > 1 && !(ev && ev.fresh.length === 1)) {
+        action = "ask_port";
+        line = line || "哪个字母？报一个。";
+      } else if (resetMs(this.game) > 0) {
+        action = "standby";
+        if (!line) line = "保护还没复位，开关合不上。";
+      } else if (ev && !ev.any && s.trust < 0.7 && !this.askedMarks.has(this.claim.ports.join(""))) {
+        action = "ask_mark";
+        this.askedMarks.add(this.claim.ports.join(""));
+        line = "光说发黑不够。贴近看看钢印几批几号，烟垢拖没拖到环外？";
+      } else if (ev && ev.old.includes(port) && !ev.fresh.includes(port) &&
+          !this.askedMarks.has("old:" + this.claim.ports.join(""))) {
+        action = "ask_mark";
+        this.askedMarks.add("old:" + this.claim.ports.join(""));
+        line = "那是上一班返修过的口子。你确定烟垢是新的？再看一眼。";
+      } else if (this.claim.tentative && !(ev && ev.fresh.includes(port))) {
+        action = "ask_port";
+        line = "";
+      }
+    }
+    if (survey && !modeled && !s.hold && s.role === "power" && this.claim?.ports.length && action === "standby") {
+      const ev = this.markEvidence(this.claim);
+      if (this.claim.ports.length > 1 && !(ev && ev.fresh.length === 1)) {
+        action = "ask_port";
+        if (!line) line = "哪个字母？报一个。";
+      } else if (ev && !ev.any && s.trust < 0.7 && !this.askedMarks.has(this.claim.ports.join(""))) {
+        action = "ask_mark";
+        this.askedMarks.add(this.claim.ports.join(""));
+        if (!line) line = "光说发黑不够。贴近看看钢印几批几号，烟垢拖没拖到环外？";
+      } else if (ev && ev.old.length && !ev.fresh.length && !this.askedMarks.has("old:" + this.claim.ports.join(""))) {
+        action = "ask_mark";
+        this.askedMarks.add("old:" + this.claim.ports.join(""));
+        if (!line) line = "那是上一班返修过的口子。你确定烟垢是新的？再看一眼。";
+      } else if (!resetMs(this.game) &&
+          (this.claim.ports.length === 1 || (ev && ev.fresh.length === 1)) &&
+          (!this.claim.tentative || (ev && ev.fresh.length)))
+        action = "isolate_" + (ev && ev.fresh.length === 1 ? ev.fresh[0] : this.claim.ports[0]);
+    }
+    if (survey && !modeled && !s.hold && action === "standby") {
+      if (opts.ask_port && ((s.role === "power" && (events.has("silence") || (order && !report))) ||
           (s.role === "control" && events.has("trip"))))
         action = "ask_port";
     }
@@ -564,6 +770,8 @@ export class Crew {
           ? "表上还挂着故障。外勤，再看一下，是哪个口？"
           : "外勤，麻烦看一眼，有异常的口标着哪个字母？";
       }
+    } else if (action === "ask_mark") {
+      if (!line) line = "贴近看看钢印几批几号，烟垢拖没拖到环外？";
     } else if (!s.hold && (action !== "standby" || duty)) {
       // A brief wait or meter check is a real, interruptible delay. The standing
       // order then proceeds without repeatedly calling the model for the same edge.
@@ -660,17 +868,29 @@ export class Crew {
     } else if (f.phase === "survey" && s.role === "power" && action.startsWith("isolate_")) {
       const port = action.slice("isolate_".length);
       if (!this.claim?.ports.includes(port)) return;
+      if (resetMs(f) > 0) {
+        this.radio.line("power", "保护还没复位，开关合不上。等几秒。", true);
+        this.schedule(s);
+        return;
+      }
       const result = f.tryBranch(port);
       this.clearTurns();
       this.portAsked = false;
       if (result.matched) {
         s.reading = port + " 路已隔离，配电侧零伏";
         this.handoff("power", "林岚，" + port + " 路断开了，你量一下。");
+        const ev = this.markEvidence(this.claim);
+        this.bumpTrust("power", ev && ev.any && ev.fresh.includes(port) ? 0.25 : 0.15);
+        if (this.correctedOnce) this.bumpTrust("power", -0.05);
         this.wake("control", "外侧独立电表的带电指示刚熄灭，等你亲自验零。");
       } else {
         s.reading = port + " 路保护跳闸，开关弹回";
         this.claim = { ...this.claim, ports: [] };
         this.handoff("power", port + " 路跳了，开关没挂住。");
+        this.drainMargin("trip");
+        this.shiftWrong += 1;
+        this.ledger.wrongCalls += 1;
+        this.bumpTrust("power", this.claim?.tentative ? -0.125 : -0.25, port + " 口切错");
         this.wake("power", "你刚操作的开关保护跳闸，已弹回。", 100, "trip");
         this.wake("control", "开关动作后，外侧故障总表仍然非零。", 100, "trip");
       }
@@ -700,6 +920,8 @@ export class Crew {
         s.reading = "带载时触点间歇断开";
         report = "掉了。洛克，先把测试负载摘掉，外边别碰线。";
         f.cue("alert");
+        this.drainMargin("flash");
+        this.bumpTrust("control", -0.1, "松夹试电闪断");
         this.wake("power", "配电台上的测试负载突然跳变。你认得这种抖法，想起上班垫过的那只线夹。");
         this.wake("control", "你刚做的带载测试跳了，控制台记录到间歇断开。洛克也能看见他那边的负载。");
       } else {
